@@ -24,13 +24,17 @@ pub struct Doc {
     redo: Vec<(Vec<Ann>, Rect)>,
     /// Marks that were neither copied nor saved yet.
     pub unsaved: bool,
+    /// Counts the changes.
+    pub version: u64,
+    /// The version last sent to the clipboard, or left out of it on purpose.
+    pub offered: u64,
 }
 
 impl Doc {
     pub fn new(ctx: &egui::Context, name: String, img: RgbaImage) -> Self {
         let tex = texture(ctx, &img);
         let crop = Rect::from_min_size(Pos2::ZERO, vec2(img.width() as f32, img.height() as f32));
-        Self { name, img, tex, anns: vec![], crop, undo: vec![], redo: vec![], unsaved: false }
+        Self { name, img, tex, anns: vec![], crop, undo: vec![], redo: vec![], unsaved: false, version: 0, offered: 0 }
     }
 
     pub fn full(&self) -> Rect {
@@ -42,6 +46,7 @@ impl Doc {
         self.undo.push((self.anns.clone(), self.crop));
         self.redo.clear();
         self.unsaved = true;
+        self.version += 1;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -56,6 +61,7 @@ impl Doc {
         if let Some((a, c)) = self.undo.pop() {
             self.redo.push((std::mem::replace(&mut self.anns, a), std::mem::replace(&mut self.crop, c)));
             self.unsaved = !self.undo.is_empty();
+            self.version += 1;
         }
     }
 
@@ -63,6 +69,7 @@ impl Doc {
         if let Some((a, c)) = self.redo.pop() {
             self.undo.push((std::mem::replace(&mut self.anns, a), std::mem::replace(&mut self.crop, c)));
             self.unsaved = true;
+            self.version += 1;
         }
     }
 
@@ -162,15 +169,29 @@ impl Typing {
     }
 }
 
+/// What new marks look like. Kept between runs.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Style {
+    pub color: Color32,
+    pub marker: Color32,
+    /// One of `SIZES`.
+    pub size: usize,
+    pub text_size: f32,
+    /// One of `theme::faces`.
+    pub face: usize,
+    pub dim: bool,
+    pub blur: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self { color: SWATCHES[0].0, marker: SWATCHES[2].0, size: 1, text_size: 36.0, face: 0, dim: true, blur: false }
+    }
+}
+
 pub struct Editor {
     pub tool: Tool,
-    color: Color32,
-    marker: Color32,
-    size: usize,
-    text_size: f32,
-    face: usize,
-    dim: bool,
-    blur: bool,
+    pub style: Style,
     selected: Option<usize>,
     drag: Drag,
     typing: Option<Typing>,
@@ -187,13 +208,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             tool: Tool::Draw(Kind::Arrow),
-            color: SWATCHES[0].0,
-            marker: SWATCHES[2].0,
-            size: 1,
-            text_size: 36.0,
-            face: 0,
-            dim: true,
-            blur: false,
+            style: Style::default(),
             selected: None,
             drag: Drag::None,
             typing: None,
@@ -256,6 +271,10 @@ impl Editor {
             }
             _ => {}
         }
+    }
+
+    pub fn is_typing(&self) -> bool {
+        self.typing.is_some()
     }
 
     pub fn has_selection(&self) -> bool {
@@ -328,11 +347,11 @@ impl Editor {
 
     /// What a new mark looks like.
     fn fresh(&self, kind: Kind, at: Pos2) -> Ann {
-        let mut a = Ann::new(kind, at, self.color, SIZES[self.size]);
+        let mut a = Ann::new(kind, at, self.style.color, SIZES[self.style.size]);
         match kind {
-            Kind::Highlight => (a.color, a.dim) = (self.marker, self.dim),
-            Kind::Text => (a.size, a.face) = (self.text_size, self.face),
-            Kind::Pixelate => a.blur = self.blur,
+            Kind::Highlight => (a.color, a.dim) = (self.style.marker, self.style.dim),
+            Kind::Text => (a.size, a.face) = (self.style.text_size, self.style.face),
+            Kind::Pixelate => a.blur = self.style.blur,
             _ => {}
         }
         a
@@ -351,23 +370,23 @@ impl Editor {
     }
 
     pub fn set_text_size(&mut self, doc: &mut Doc, size: f32) {
-        self.text_size = size.clamp(8.0, 300.0).round();
-        let size = self.text_size;
+        self.style.text_size = size.clamp(8.0, 300.0).round();
+        let size = self.style.text_size;
         self.restyle(doc, |a| a.size = size);
     }
 
     pub fn set_face(&mut self, doc: &mut Doc, face: usize) {
-        self.face = face;
+        self.style.face = face;
         self.restyle(doc, |a| a.face = face);
     }
 
     pub fn set_dim(&mut self, doc: &mut Doc, dim: bool) {
-        self.dim = dim;
+        self.style.dim = dim;
         self.restyle(doc, |a| a.dim = dim);
     }
 
     pub fn set_blur(&mut self, doc: &mut Doc, blur: bool) {
-        self.blur = blur;
+        self.style.blur = blur;
         self.restyle(doc, |a| a.blur = blur);
     }
 
@@ -396,7 +415,7 @@ impl Editor {
             if first {
                 self.set_text_size(doc, size);
             } else {
-                self.text_size = size.round();
+                self.style.text_size = size.round();
                 match (&mut self.typing, self.selected) {
                     (Some(t), _) => t.size = size.round(),
                     (None, Some(i)) => doc.anns[i].size = size.round(),
@@ -466,7 +485,7 @@ impl Editor {
                     Some(i) => doc.anns[i].kind == Kind::Highlight,
                     None => self.tool == Tool::Draw(Kind::Highlight),
                 };
-                *(if marker { &mut self.marker } else { &mut self.color }) = c;
+                *(if marker { &mut self.style.marker } else { &mut self.style.color }) = c;
                 self.restyle(doc, |a| a.color = c);
             }
         }
@@ -492,7 +511,7 @@ impl Editor {
             }
             ui.painter().circle_filled(r.center(), 2.0 + n as f32 * 1.8, Color32::WHITE);
             if resp.on_hover_text(["Thinnest", "Thin", "Medium", "Thick", "Thickest"][n]).clicked() {
-                self.size = n;
+                self.style.size = n;
                 self.restyle(doc, |a| a.size = s);
             }
         }
@@ -738,7 +757,7 @@ impl Editor {
                     return;
                 }
                 self.selected = None;
-                let (color, size, face) = (self.color, self.text_size, self.face);
+                let (color, size, face) = (self.style.color, self.style.text_size, self.style.face);
                 let at = at - vec2(0.0, size * 0.6);
                 self.typing = Some(Typing { i: None, at, text: String::new(), color, size, face, frames: 0, rect: Rect::NOTHING });
             }

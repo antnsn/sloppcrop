@@ -30,6 +30,8 @@ const CARD: &str = "SloppCrop – preview";
 /// Older pictures are let go beyond this many.
 const KEEP: usize = 12;
 const SAVE_FIRST: &str = "Copy or save your marked-up pictures first, then update";
+/// Seconds without changes before a picture is copied again.
+const EDIT_PAUSE: f64 = 0.25;
 const CARD_SIZE: egui::Vec2 = vec2(264.0, 212.0);
 /// Screen pixels from the corner, and between two of them.
 const CARD_EDGE: i32 = 24;
@@ -44,7 +46,8 @@ pub enum Msg {
     Quit,
     Folder(Option<PathBuf>),
     /// A new screenshot went to the clipboard by itself, or couldn't.
-    Copied { doc: u64, ok: bool },
+    /// `version`: how many changes it had.
+    Copied { doc: u64, version: u64, ok: bool },
     Checked { asked: bool, result: Result<Option<Found>, String> },
     Downloaded(Result<PathBuf, String>),
     Saved { doc: u64, result: Result<PathBuf, String> },
@@ -93,6 +96,8 @@ pub struct App {
     card_height: i32,
     /// The newest screenshot that was copied by itself.
     copied: Option<u64>,
+    /// When the changes made last count as finished.
+    edit_done: f64,
     #[cfg(test)]
     pub would_copy: Vec<(u64, (u32, u32))>,
     settings: Settings,
@@ -159,6 +164,7 @@ impl App {
             cards_on: PxRect::default(),
             card_height: 0,
             copied: None,
+            edit_done: 0.0,
             #[cfg(test)]
             would_copy: vec![],
             settings: args.settings.as_deref().map(Settings::load).unwrap_or_default(),
@@ -187,6 +193,7 @@ impl App {
             downloading: false,
             look_for_updates: Arc::default(),
         };
+        app.editor.style = app.settings.style.clone();
         app.start_demo(ctx);
         app
     }
@@ -310,7 +317,7 @@ impl App {
             #[cfg(test)]
             self.would_copy.push((id, img.dimensions()));
             #[cfg(not(test))]
-            copy_in_background(img, id, self.tx.clone(), ctx.clone());
+            copy_in_background(move || img, id, 0, self.tx.clone(), ctx.clone());
         }
         if self.from_shortcut && !self.settings.open_editor {
             self.cards_on = win::monitor_at_cursor().work;
@@ -439,12 +446,54 @@ impl App {
         }
     }
 
+    /// Puts a changed picture on the clipboard once the person is done with a stroke or a text,
+    /// or turns to another program, so what gets pasted is never the version before it.
+    fn copy_edited(&mut self, ctx: &egui::Context) {
+        let (now, busy, away) = ctx.input(|i| (i.time, i.pointer.any_down(), !i.focused));
+        let on = self.settings.copy_at_once && !self.quiet();
+        for i in 0..self.entries.len() {
+            let id = self.entries[i].id;
+            let doc = &mut self.entries[i].doc;
+            if !on {
+                doc.offered = doc.version;
+            }
+            if doc.offered == doc.version {
+                continue;
+            }
+            let current = i == self.current;
+            if current && (busy || self.editor.is_typing()) && !away {
+                self.edit_done = now + EDIT_PAUSE;
+                continue;
+            }
+            // Just changed, by a click or a key.
+            if self.edit_done < now - 1.0 {
+                self.edit_done = now + EDIT_PAUSE;
+            }
+            if current && now < self.edit_done && !away {
+                ctx.request_repaint_after(Duration::from_secs_f64(self.edit_done - now));
+                continue;
+            }
+            self.edit_done = 0.0;
+            doc.offered = doc.version;
+            #[cfg(test)]
+            self.would_copy.push((id, doc.export().dimensions()));
+            #[cfg(not(test))]
+            {
+                let (img, anns, crop, version) = (doc.img.clone(), doc.anns.clone(), doc.crop, doc.version);
+                let make = move || crate::annot::export(&img, &anns, crop);
+                copy_in_background(make, id, version, self.tx.clone(), ctx.clone());
+            }
+        }
+    }
+
     fn copy(&mut self, id: u64) -> bool {
         let Some(e) = self.entries.iter_mut().find(|e| e.id == id) else { return false };
         let img = e.doc.export();
         match put_on_clipboard(img) {
             Ok(()) => {
                 e.doc.unsaved = false;
+                e.doc.offered = e.doc.version;
+                self.copied = Some(id);
                 self.say(theme::keys("Copied. Paste it anywhere with Ctrl+V"));
                 true
             }
@@ -583,8 +632,15 @@ impl App {
                         Err(e) => self.say(format!("Couldn't get the update: {e}")),
                     }
                 }
-                Msg::Copied { doc, ok: true } => {
+                Msg::Copied { doc, version, ok: true } => {
                     self.copied = Some(doc);
+                    if let Some(e) = self.entries.iter_mut().find(|e| e.id == doc && e.doc.version == version) {
+                        e.doc.unsaved = false;
+                    }
+                    // Not after every stroke: then the Copy button tells.
+                    if version > 0 {
+                        continue;
+                    }
                     self.say(theme::keys("Copied. Paste it anywhere with Ctrl+V"));
                 }
                 Msg::Copied { ok: false, .. } => self.say("Another program is using the clipboard. Press Copy to try again"),
@@ -789,6 +845,8 @@ impl App {
     fn editing(&mut self, ctx: &egui::Context) {
         let id = self.entries[self.current].id;
         let (mut go, mut copy, mut save) = (None, false, false);
+        let doc = &self.entries[self.current].doc;
+        let copied = self.copied == Some(id) && doc.offered == doc.version;
         let typing = ctx.wants_keyboard_input();
         let busy = self.prefs.is_some() || self.help || self.confirm_close;
         ctx.input_mut(|i| {
@@ -823,7 +881,7 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     save |= theme::accent_button(ui, if self.settings.ask_where { "Save…" } else { "Save" }).on_hover_text(theme::keys("Save as a file (Ctrl+S)")).clicked();
-                    copy |= ui.button("Copy").on_hover_text(theme::keys("Copy the picture (Ctrl+C)")).clicked();
+                    copy |= ui.button(if copied { "Copied" } else { "Copy" }).on_hover_text(theme::keys("Copy the picture (Ctrl+C)")).clicked();
                     if icon_button(ui, Icon::Settings, false, true, "Preferences (Ctrl+,)").clicked() {
                         self.open_prefs(Tab::General);
                     }
@@ -1002,6 +1060,11 @@ impl App {
             }
             self.menu_bar(ctx);
             if self.entries.is_empty() { self.welcome(ctx) } else { self.editing(ctx) }
+            self.copy_edited(ctx);
+            if self.editor.style != self.settings.style && !ctx.input(|i| i.pointer.any_down()) {
+                self.settings.style = self.editor.style.clone();
+                self.keep_settings();
+            }
             self.prefs_window(ctx);
             self.help_window(ctx);
             self.show_cards(ctx);
@@ -1097,9 +1160,10 @@ fn card_ui(ui: &mut Ui, doc: &Doc, copied: bool, several: bool) -> Option<CardAc
 static COPIES: AtomicU64 = AtomicU64::new(0);
 
 /// Big pictures take a while to pack for the clipboard; the windows keep drawing meanwhile.
-pub fn copy_in_background(img: RgbaImage, doc: u64, tx: Sender<Msg>, ctx: egui::Context) {
+pub fn copy_in_background(make: impl FnOnce() -> RgbaImage + Send + 'static, doc: u64, version: u64, tx: Sender<Msg>, ctx: egui::Context) {
     let turn = COPIES.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
+        let img = make();
         let mut ok = false;
         // Other programs hold the clipboard for a moment now and then.
         for _ in 0..5 {
@@ -1113,7 +1177,7 @@ pub fn copy_in_background(img: RgbaImage, doc: u64, tx: Sender<Msg>, ctx: egui::
             }
             break;
         }
-        let _ = tx.send(Msg::Copied { doc, ok });
+        let _ = tx.send(Msg::Copied { doc, version, ok });
         ctx.request_repaint();
     });
 }

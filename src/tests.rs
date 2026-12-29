@@ -242,8 +242,8 @@ fn copies_the_picture() {
     // By itself after a capture, where the newest of several wins.
     let (tx, rx) = std::sync::mpsc::channel();
     let small = RgbaImage::from_pixel(30, 20, Rgba([9, 8, 7, 255]));
-    crate::app::copy_in_background(img.clone(), 1, tx.clone(), egui::Context::default());
-    crate::app::copy_in_background(small, 2, tx, egui::Context::default());
+    crate::app::copy_in_background({ let img = img.clone(); move || img }, 1, 0, tx.clone(), egui::Context::default());
+    crate::app::copy_in_background(move || small, 2, 0, tx, egui::Context::default());
     let done: Vec<_> = rx.iter().map(|m| matches!(m, crate::app::Msg::Copied { ok: true, .. })).collect();
     assert!(!done.is_empty() && done.iter().all(|ok| *ok));
     let back = arboard::Clipboard::new().unwrap().get_image().unwrap();
@@ -310,6 +310,7 @@ fn keeps_preferences() {
     let file = dir.join("in").join("settings.txt");
     assert_eq!(Settings::load(&file), Settings::default());
     let mut s = Settings { close_to_tray: true, ask_where: false, jpeg: true, folder: dir.join("Bilder æøå = 1"), ..Default::default() };
+    s.style = crate::editor::Style { color: crate::theme::SWATCHES[4].0, marker: crate::theme::SWATCHES[3].0, size: 3, text_size: 71.0, face: crate::theme::faces().len() - 1, dim: false, blur: true };
     s.keys = [Some(Hotkey { mods: 0, key: 0x2C }), None, s.keys[2]];
     s.save(&file).unwrap();
     s.save(&file).unwrap();
@@ -318,7 +319,7 @@ fn keeps_preferences() {
     assert!(Settings::load(&file).copy_at_once, "the old standard choice doesn't count");
     std::fs::write(&file, "copy_new=no").unwrap();
     assert!(!Settings::load(&file).copy_at_once);
-    std::fs::write(&file, "key_area=99 1\nkey_full=0 65\njpeg=maybe\nnonsense").unwrap();
+    std::fs::write(&file, "key_area=99 1\nkey_full=0 65\ncolor=Plaid\nthickness=99\ntext_size=NaN\nfont=Wingdongs\njpeg=maybe\nnonsense").unwrap();
     assert_eq!(Settings::load(&file), Settings::default());
     let a = crate::app::free_name(&dir, "x", "png");
     std::fs::write(&a, "").unwrap();
@@ -473,4 +474,44 @@ fn stacks_previews() {
     click(&mut r, close(0.0));
     assert!(r.app.previews().is_empty());
     assert_eq!(r.app.count(), 3, "the pictures themselves are kept");
+}
+
+#[test]
+fn copies_again_after_changes() {
+    let mut r = Rig::new("editor");
+    let wait = |r: &mut Rig| (0..10).for_each(|_| r.step(vec![]));
+    wait(&mut r);
+    assert!(r.app.would_copy.is_empty(), "nothing changed yet");
+    r.key(Key::A, Modifiers::NONE);
+    r.drag(pos2(200.0, 200.0), pos2(500.0, 400.0));
+    wait(&mut r);
+    assert_eq!(r.app.would_copy.len(), 1, "once for one arrow");
+    // Not in the middle of a drag, however long it takes.
+    let v = r.app.current().1.view;
+    r.button(v.to_screen(pos2(300.0, 600.0)), true);
+    r.step(vec![Event::PointerMoved(v.to_screen(pos2(600.0, 700.0)))]);
+    wait(&mut r);
+    assert_eq!(r.app.would_copy.len(), 1);
+    r.button(v.to_screen(pos2(600.0, 700.0)), false);
+    wait(&mut r);
+    assert_eq!(r.app.would_copy.len(), 2);
+    // Nor while typing, but when it is done.
+    r.key(Key::T, Modifiers::NONE);
+    r.drag(pos2(300.0, 850.0), pos2(300.0, 850.0));
+    r.step(vec![Event::Text("Hi".into())]);
+    wait(&mut r);
+    assert_eq!(r.app.would_copy.len(), 2);
+    r.key(Key::Escape, Modifiers::NONE);
+    wait(&mut r);
+    assert_eq!(r.app.would_copy.len(), 3);
+    r.key(Key::Z, Modifiers::COMMAND);
+    wait(&mut r);
+    assert_eq!(r.app.would_copy.len(), 4, "taking it back is a change too");
+    // A crop changes what is copied.
+    r.key(Key::C, Modifiers::NONE);
+    r.drag(pos2(200.0, 100.0), pos2(1000.0, 600.0));
+    r.key(Key::Enter, Modifiers::NONE);
+    wait(&mut r);
+    let (_, (w, h)) = r.app.would_copy[4];
+    assert!(w.abs_diff(800) <= 4 && h.abs_diff(500) <= 4);
 }

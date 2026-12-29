@@ -262,7 +262,7 @@ impl App {
 
     fn saving_options(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
-        tick(ui, &mut s.copy_at_once, "Copy every new screenshot right away", "Ready to paste without opening anything.");
+        tick(ui, &mut s.copy_at_once, "Copy by itself", "Every new screenshot, and again when you change it. Always ready to paste.");
         tick(ui, &mut s.open_editor, "Open the editor after a shortcut", "Instead of the small preview in the corner.");
         tick(ui, &mut s.ask_where, "Ask where to save each time", "");
         ui.horizontal(|ui| {

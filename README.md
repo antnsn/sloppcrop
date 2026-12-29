@@ -14,7 +14,7 @@ It takes screenshots. Then:
 
 - **It crops them.** It's in the name. We had to.
 - **It edits them.** Arrows, boxes, numbers, blur, a spotlight, text in Comic Sans if you must, and a pen for the squiggle that explains everything.
-- **It copies them,** all by itself, the moment you take them. Paste away into a chat nobody reads.
+- **It copies them,** all by itself, the moment you take them, and again when you change them. Paste away into a chat nobody reads.
 - **It saves them,** so you can never find them again.
 
 ## What does it not do?

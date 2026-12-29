@@ -1,5 +1,7 @@
 //! What the person has chosen, kept in a small text file between runs.
 
+use crate::editor::{SIZES, Style};
+use crate::theme::{self, SWATCHES};
 use crate::win::Mode;
 use std::path::{Path, PathBuf};
 
@@ -123,6 +125,8 @@ pub struct Settings {
     pub look_for_updates: bool,
     /// The person has been told once where the app went when it hid in the tray.
     pub told_about_tray: bool,
+    /// The last used colours, sizes and so on.
+    pub style: Style,
 }
 
 pub fn default_keys() -> [Option<Hotkey>; 3] {
@@ -143,6 +147,7 @@ impl Default for Settings {
             jpeg: false,
             look_for_updates: true,
             told_about_tray: false,
+            style: Style::default(),
         }
     }
 }
@@ -177,7 +182,16 @@ impl Settings {
                 "no" => false,
                 _ => old,
             };
+            let swatch = |old| SWATCHES.iter().find(|s| s.1 == value).map_or(old, |s| s.0);
+            let look = &mut s.style;
             match name {
+                "color" => look.color = swatch(look.color),
+                "marker" => look.marker = swatch(look.marker),
+                "thickness" => look.size = value.parse().ok().filter(|n| *n < SIZES.len()).unwrap_or(look.size),
+                "text_size" => look.text_size = value.parse().ok().filter(|n| (8.0..=300.0).contains(n)).unwrap_or(look.text_size),
+                "font" => look.face = theme::faces().iter().position(|f| *f == value).unwrap_or(0),
+                "highlight_dims" => look.dim = flag(look.dim),
+                "hide_with_blur" => look.blur = flag(look.blur),
                 "minimize_to_tray" => s.minimize_to_tray = flag(s.minimize_to_tray),
                 "close_to_tray" => s.close_to_tray = flag(s.close_to_tray),
                 "open_editor" => s.open_editor = flag(s.open_editor),
@@ -216,9 +230,16 @@ impl Settings {
             ("jpeg", self.jpeg),
             ("look_for_updates", self.look_for_updates),
             ("told_about_tray", self.told_about_tray),
+            ("highlight_dims", self.style.dim),
+            ("hide_with_blur", self.style.blur),
         ] {
             text += &format!("{name}={}\n", if on { "yes" } else { "no" });
         }
+        let swatch = |c| SWATCHES.iter().find(|s| s.0 == c).map_or("", |s| s.1);
+        let look = &self.style;
+        text += &format!("color={}\nmarker={}\nthickness={}\ntext_size={}\n", swatch(look.color), swatch(look.marker), look.size, look.text_size);
+        // By name, as the list differs between computers.
+        text += &format!("font={}\n", theme::faces().get(look.face).unwrap_or(&""));
         text += &format!("folder={}\n", self.folder.display());
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
