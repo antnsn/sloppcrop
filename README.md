@@ -4,7 +4,7 @@
 
 <p align="center"><b>100% AI slop. 0% artisanal. Takes screenshots anyway.</b></p>
 
-An AI wrote this. The human said "make it", then "make it faster", then "it needs a slime". That was the whole design process.
+An AI wrote this. The human said "make it, make no mistakes", then "make it faster", then "it needs a slime". That was the whole design process. Mistakes were made.
 
 ![SloppCrop's editor, with arrows and scribbles on a gardening plan](docs/editor.png)
 
