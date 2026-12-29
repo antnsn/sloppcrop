@@ -16,6 +16,7 @@ use eframe::egui::{
 };
 use image::RgbaImage;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,8 @@ pub enum Msg {
     Preferences,
     Quit,
     Folder(Option<PathBuf>),
+    /// A new screenshot went to the clipboard by itself, or couldn't.
+    Copied { doc: u64, ok: bool },
     Saved { doc: u64, result: Result<PathBuf, String> },
     SaveCancelled,
 }
@@ -61,6 +64,10 @@ pub struct App {
     /// The capture came from a shortcut, so the person is busy in another program.
     from_shortcut: bool,
     card: Option<(u64, u32)>,
+    /// The newest screenshot that was copied by itself.
+    copied: Option<u64>,
+    #[cfg(test)]
+    pub would_copy: Vec<(u64, (u32, u32))>,
     settings: Settings,
     /// Which shortcuts Windows let us have.
     keys_ok: [bool; 3],
@@ -114,6 +121,9 @@ impl App {
             phase: Phase::Idle,
             from_shortcut: false,
             card: None,
+            copied: None,
+            #[cfg(test)]
+            would_copy: vec![],
             settings: args.settings.as_deref().map(Settings::load).unwrap_or_default(),
             keys_ok: [true; 3],
             background: None,
@@ -241,9 +251,14 @@ impl App {
     }
 
     fn captured(&mut self, ctx: &egui::Context, img: RgbaImage) {
+        let copy = (self.settings.copy_at_once && !self.quiet()).then(|| img.clone());
         let id = self.add(ctx, img);
-        if self.settings.copy_at_once && !self.quiet() {
-            self.copy(id);
+        if let Some(img) = copy {
+            // Tests must leave the real clipboard alone; they only look at what would be copied.
+            #[cfg(test)]
+            self.would_copy.push((id, img.dimensions()));
+            #[cfg(not(test))]
+            copy_in_background(img, id, self.tx.clone(), ctx.clone());
         }
         if self.from_shortcut && !self.settings.open_editor {
             self.card = Some((id, 0));
@@ -471,6 +486,11 @@ impl App {
     fn messages(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::Copied { doc, ok: true } => {
+                    self.copied = Some(doc);
+                    self.say(theme::keys("Copied. Paste it anywhere with Ctrl+V"));
+                }
+                Msg::Copied { ok: false, .. } => self.say("Another program is using the clipboard. Press Copy to try again"),
                 // While one is being chosen they are all let go on purpose.
                 Msg::Shortcuts(ok) => {
                     if self.recording.is_none() {
@@ -533,10 +553,11 @@ impl App {
         }
         let mut act = None;
         let doc = &entry.doc;
+        let copied = self.copied == Some(id);
         if demo {
             egui::Area::new("card".into()).fixed_pos(pos2(20.0, ctx.screen_rect().max.y - CARD_SIZE.y - 20.0)).show(ctx, |ui| {
                 ui.set_min_size(CARD_SIZE);
-                act = card_ui(ui, doc);
+                act = card_ui(ui, doc, copied);
             });
         } else {
             act = ctx.show_viewport_immediate(ViewportId::from_hash_of(("card", id)), b, |ctx, _| {
@@ -551,7 +572,7 @@ impl App {
                 if ctx.input(|i| i.viewport().close_requested()) {
                     return Some(CardAct::Close);
                 }
-                egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| card_ui(ui, doc)).inner
+                egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| card_ui(ui, doc, copied)).inner
             });
         }
         self.card = Some((id, frames.saturating_add(1)));
@@ -902,7 +923,7 @@ enum CardAct {
     Close,
 }
 
-fn card_ui(ui: &mut Ui, doc: &Doc) -> Option<CardAct> {
+fn card_ui(ui: &mut Ui, doc: &Doc, copied: bool) -> Option<CardAct> {
     let r = Rect::from_min_size(ui.max_rect().min, CARD_SIZE);
     let p = ui.painter().clone();
     p.rect(r, 10, BAR, Stroke::new(1.0, EDGE), StrokeKind::Inside);
@@ -924,7 +945,7 @@ fn card_ui(ui: &mut Ui, doc: &Doc) -> Option<CardAct> {
     let row = Rect::from_min_max(pos2(r.min.x + 10.0, r.max.y - 43.0), r.max - vec2(10.0, 10.0));
     let w = (row.width() - 12.0) / 3.0;
     ui.spacing_mut().button_padding.x = 4.0;
-    for (i, (name, what)) in [("Copy", CardAct::Copy), ("Save…", CardAct::Save), ("Mark up", CardAct::Edit)].into_iter().enumerate() {
+    for (i, (name, what)) in [(if copied { "Copied" } else { "Copy" }, CardAct::Copy), ("Save…", CardAct::Save), ("Mark up", CardAct::Edit)].into_iter().enumerate() {
         let b = Rect::from_min_size(row.min + vec2(i as f32 * (w + 6.0), 0.0), vec2(w, row.height()));
         let button = egui::Button::new(egui::RichText::new(name).size(13.0)).fill(if i == 0 { ACCENT } else { RAISED });
         if ui.put(b, button).clicked() {
@@ -934,16 +955,51 @@ fn card_ui(ui: &mut Ui, doc: &Doc) -> Option<CardAct> {
     act
 }
 
+/// Counts copies, so one that was overtaken by a newer one is dropped.
+static COPIES: AtomicU64 = AtomicU64::new(0);
+
+/// Big pictures take a while to pack for the clipboard; the windows keep drawing meanwhile.
+pub fn copy_in_background(img: RgbaImage, doc: u64, tx: Sender<Msg>, ctx: egui::Context) {
+    let turn = COPIES.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let mut ok = false;
+        // Other programs hold the clipboard for a moment now and then.
+        for _ in 0..5 {
+            match clipboard_turn(&img, turn) {
+                Ok(true) => ok = true,
+                Ok(false) => return,
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    continue;
+                }
+            }
+            break;
+        }
+        let _ = tx.send(Msg::Copied { doc, ok });
+        ctx.request_repaint();
+    });
+}
+
 pub fn put_on_clipboard(img: RgbaImage) -> Result<(), arboard::Error> {
+    let turn = COPIES.fetch_add(1, Ordering::SeqCst) + 1;
+    clipboard_turn(&img, turn).map(|_| ())
+}
+
+/// False if a newer copy has been asked for since.
+fn clipboard_turn(img: &RgbaImage, turn: u64) -> Result<bool, arboard::Error> {
     // On Linux the program that copied has to stay around to hand the picture out.
     static KEEP: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
     let (width, height) = (img.width() as usize, img.height() as usize);
     let mut keep = KEEP.lock().unwrap();
+    if COPIES.load(Ordering::SeqCst) != turn {
+        return Ok(false);
+    }
     let clipboard = match &mut *keep {
         Some(c) => c,
         none => none.insert(arboard::Clipboard::new()?),
     };
-    clipboard.set_image(arboard::ImageData { width, height, bytes: img.into_raw().into() })
+    clipboard.set_image(arboard::ImageData { width, height, bytes: img.as_raw().as_slice().into() })?;
+    Ok(true)
 }
 
 /// A file name that isn't taken yet.

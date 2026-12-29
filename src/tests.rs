@@ -172,6 +172,7 @@ fn picks_an_area_and_a_window() {
     r.step(vec![]);
     assert_eq!(r.app.count(), 1);
     assert_eq!(r.app.current().0.export().dimensions(), (800, 500));
+    assert_eq!(r.app.would_copy, [(1, (800, 500))], "copied by itself, before any marks");
 
     let mut r = Rig::new("window");
     r.button(pos2(580.0, 270.0), true);
@@ -238,6 +239,15 @@ fn copies_the_picture() {
     let back = arboard::Clipboard::new().unwrap().get_image().unwrap();
     assert_eq!((back.width, back.height), (1600, 1000));
     assert!(back.bytes.as_ref() == img.as_raw().as_slice());
+    // By itself after a capture, where the newest of several wins.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let small = RgbaImage::from_pixel(30, 20, Rgba([9, 8, 7, 255]));
+    crate::app::copy_in_background(img.clone(), 1, tx.clone(), egui::Context::default());
+    crate::app::copy_in_background(small, 2, tx, egui::Context::default());
+    let done: Vec<_> = rx.iter().map(|m| matches!(m, crate::app::Msg::Copied { ok: true, .. })).collect();
+    assert!(!done.is_empty() && done.iter().all(|ok| *ok));
+    let back = arboard::Clipboard::new().unwrap().get_image().unwrap();
+    assert_eq!((back.width, back.height), (30, 20));
 }
 
 /// Run by hand after changing `packaging/icon-256.png`: `cargo test write_icon -- --ignored`.
@@ -304,6 +314,10 @@ fn keeps_preferences() {
     s.save(&file).unwrap();
     s.save(&file).unwrap();
     assert_eq!(Settings::load(&file), s);
+    std::fs::write(&file, "copy_at_once=no").unwrap();
+    assert!(Settings::load(&file).copy_at_once, "the old standard choice doesn't count");
+    std::fs::write(&file, "copy_new=no").unwrap();
+    assert!(!Settings::load(&file).copy_at_once);
     std::fs::write(&file, "key_area=99 1\nkey_full=0 65\njpeg=maybe\nnonsense").unwrap();
     assert_eq!(Settings::load(&file), Settings::default());
     let a = crate::app::free_name(&dir, "x", "png");
