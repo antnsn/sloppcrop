@@ -451,3 +451,26 @@ fn blurs_without_edges() {
     let (l, r) = (out.get_pixel(30, 60).0, out.get_pixel(170, 60).0);
     assert!(l[0] > 90 && l[1] < 10 && r[1] > 90 && r[0] < 10, "{l:?} {r:?}");
 }
+
+#[test]
+fn stacks_previews() {
+    let mut r = Rig::new("cards");
+    assert_eq!(r.app.previews(), [1, 2, 3]);
+    // The close button of the one in a slot, counted from the bottom.
+    let close = |slot: f32| pos2(259.0, 760.0 - 20.0 - 212.0 - slot * 222.0 + 25.0);
+    let click = |r: &mut Rig, at: Pos2| {
+        r.step(vec![Event::PointerMoved(at)]);
+        r.button(at, true);
+        r.button(at, false);
+        r.step(vec![]);
+        r.time += 1.0;
+    };
+    click(&mut r, close(1.0));
+    assert_eq!(r.app.previews(), [1, 3], "the middle one is gone");
+    // The oldest has moved down into its place.
+    click(&mut r, close(1.0));
+    assert_eq!(r.app.previews(), [3]);
+    click(&mut r, close(0.0));
+    assert!(r.app.previews().is_empty());
+    assert_eq!(r.app.count(), 3, "the pictures themselves are kept");
+}

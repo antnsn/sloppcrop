@@ -31,6 +31,9 @@ const CARD: &str = "SloppCrop – preview";
 const KEEP: usize = 12;
 const SAVE_FIRST: &str = "Copy or save your marked-up pictures first, then update";
 const CARD_SIZE: egui::Vec2 = vec2(264.0, 212.0);
+/// Screen pixels from the corner, and between two of them.
+const CARD_EDGE: i32 = 24;
+const CARD_GAP: i32 = 12;
 
 pub enum Msg {
     Shortcut(Mode),
@@ -55,6 +58,20 @@ enum Phase {
     Picking(Box<Overlay>),
 }
 
+struct Card {
+    id: u64,
+    /// Frames since it was put in its place.
+    frames: u32,
+    /// Counted from the corner up.
+    slot: usize,
+}
+
+impl Card {
+    fn new(id: u64) -> Self {
+        Self { id, frames: 0, slot: 0 }
+    }
+}
+
 struct Entry {
     id: u64,
     doc: Doc,
@@ -68,7 +85,12 @@ pub struct App {
     phase: Phase,
     /// The capture came from a shortcut, so the person is busy in another program.
     from_shortcut: bool,
-    card: Option<(u64, u32)>,
+    /// The small previews in the corner, oldest first.
+    cards: Vec<Card>,
+    /// Where they are: the display of the last capture.
+    cards_on: PxRect,
+    /// How tall one is, in screen pixels.
+    card_height: i32,
     /// The newest screenshot that was copied by itself.
     copied: Option<u64>,
     #[cfg(test)]
@@ -133,7 +155,9 @@ impl App {
             editor: Editor::default(),
             phase: Phase::Idle,
             from_shortcut: false,
-            card: None,
+            cards: vec![],
+            cards_on: PxRect::default(),
+            card_height: 0,
             copied: None,
             #[cfg(test)]
             would_copy: vec![],
@@ -209,7 +233,10 @@ impl App {
                     self.editor.tool = crate::editor::Tool::Draw(if name == "dim" { Kind::Text } else { Kind::Pixelate });
                 }
                 if name == "card" {
-                    self.card = Some((self.entries[self.current].id, 0));
+                    self.cards.push(Card::new(self.entries[self.current].id));
+                } else if name == "cards" {
+                    self.add(ctx, demo::picture());
+                    self.cards = self.entries.iter().map(|e| Card::new(e.id)).collect();
                 }
             }
         }
@@ -238,7 +265,7 @@ impl App {
         }
         self.from_shortcut = from_shortcut;
         if win::HIDE_FIRST {
-            self.card = None;
+            // The previews go too, and come back afterwards: see `show_cards`.
             if !self.in_tray {
                 win::hide_in_tray(&self.ctx, TITLE);
                 self.put_back = true;
@@ -286,9 +313,11 @@ impl App {
             copy_in_background(img, id, self.tx.clone(), ctx.clone());
         }
         if self.from_shortcut && !self.settings.open_editor {
-            self.card = Some((id, 0));
+            self.cards_on = win::monitor_at_cursor().work;
+            self.cards.push(Card::new(id));
+            // The others move up, perhaps to another display.
+            self.cards.iter_mut().for_each(|c| c.frames = c.frames.min(1));
         } else {
-            self.card = None;
             self.show();
         }
     }
@@ -587,9 +616,7 @@ impl App {
                             if let Some(e) = self.entries.iter_mut().find(|e| e.id == doc) {
                                 e.doc.unsaved = false;
                             }
-                            if self.card.is_some_and(|c| c.0 == doc) {
-                                self.card = None;
-                            }
+                            self.cards.retain(|c| c.id != doc);
                             self.say(format!("Saved to {}", path.display()));
                         }
                         Err(e) => self.say(format!("Couldn't save the picture: {e}")),
@@ -600,16 +627,69 @@ impl App {
     }
 
     /// The small floating preview after a shortcut capture.
-    fn show_card(&mut self, ctx: &egui::Context) {
-        let Some((id, frames)) = self.card else { return };
-        let Some(entry) = self.entries.iter().find(|e| e.id == id) else {
-            self.card = None;
+    /// The previews, stacked from the corner up with the newest at the bottom.
+    fn show_cards(&mut self, ctx: &egui::Context) {
+        if win::HIDE_FIRST && !matches!(self.phase, Phase::Idle) {
+            self.cards.iter_mut().for_each(|c| c.frames = 0);
             return;
-        };
+        }
+        let entries = &self.entries;
+        self.cards.retain(|c| entries.iter().any(|e| e.id == c.id));
+        // As many as there is room for; the rest are still in the main window.
+        if self.card_height > 0 {
+            let room = ((self.cards_on.h - 2 * CARD_EDGE + CARD_GAP) / (self.card_height + CARD_GAP)).max(1) as usize;
+            let over = self.cards.len().saturating_sub(room);
+            self.cards.drain(..over);
+        }
+        let mut acts = vec![];
+        for i in 0..self.cards.len() {
+            let slot = self.cards.len() - 1 - i;
+            let card = &mut self.cards[i];
+            if card.slot != slot {
+                card.slot = slot;
+                card.frames = card.frames.min(1);
+            }
+            if let Some(act) = self.show_card(ctx, i) {
+                acts.push((self.cards[i].id, act));
+            }
+        }
+        for (id, act) in acts {
+            match act {
+                CardAct::Close => self.cards.retain(|c| c.id != id),
+                CardAct::CloseAll => self.cards.clear(),
+                CardAct::Copy => {
+                    if self.copy(id) {
+                        self.cards.retain(|c| c.id != id);
+                    }
+                }
+                CardAct::Save => self.save(ctx, id, self.settings.ask_where),
+                CardAct::Edit => {
+                    self.cards.retain(|c| c.id != id);
+                    self.open(id);
+                    self.show();
+                }
+            }
+        }
+    }
+
+    fn show_card(&mut self, ctx: &egui::Context, i: usize) -> Option<CardAct> {
+        let Card { id, frames, slot } = self.cards[i];
+        let doc = &self.entries.iter().find(|e| e.id == id)?.doc;
+        self.cards[i].frames = frames.saturating_add(1);
+        let (copied, several) = (self.copied == Some(id), self.cards.len() > 1);
+        if self.args.demo.as_deref().is_some_and(|d| d.starts_with("card")) {
+            let up = CARD_SIZE.y * (slot + 1) as f32 + 10.0 * slot as f32;
+            let area = egui::Area::new(egui::Id::new(("card", id))).fixed_pos(pos2(20.0, ctx.screen_rect().max.y - up - 20.0));
+            return area.show(ctx, |ui| {
+                ui.set_min_size(CARD_SIZE);
+                card_ui(ui, doc, copied, several)
+            }).inner;
+        }
         let quiet = self.quiet();
-        let demo = self.args.demo.as_deref() == Some("card");
+        // Each has a name of its own, which is how it is found again to be moved.
+        let name = format!("{CARD} {id}");
         let mut b = ViewportBuilder::default()
-            .with_title(CARD)
+            .with_title(&name)
             .with_inner_size(CARD_SIZE)
             .with_decorations(false)
             .with_resizable(false)
@@ -619,46 +699,22 @@ impl App {
         if frames == 0 {
             b = b.with_position(pos2(24.0, 24.0));
         }
-        let mut act = None;
-        let doc = &entry.doc;
-        let copied = self.copied == Some(id);
-        if demo {
-            egui::Area::new("card".into()).fixed_pos(pos2(20.0, ctx.screen_rect().max.y - CARD_SIZE.y - 20.0)).show(ctx, |ui| {
-                ui.set_min_size(CARD_SIZE);
-                act = card_ui(ui, doc, copied);
-            });
-        } else {
-            act = ctx.show_viewport_immediate(ViewportId::from_hash_of(("card", id)), b, |ctx, _| {
-                if frames < 6 {
-                    if let Some((w, h)) = win::window_size(ctx, CARD) {
-                        let work = win::monitor_at_cursor().work;
-                        win::place(ctx, CARD, PxRect { x: work.x + 24, y: work.y + work.h - h - 24, w, h }, quiet);
-                        win::round_corners(CARD);
-                    }
-                    ctx.request_repaint();
+        let (on, height) = (self.cards_on, &mut self.card_height);
+        ctx.show_viewport_immediate(ViewportId::from_hash_of(("card", id)), b, |ctx, _| {
+            if frames < 6 {
+                if let Some((w, h)) = win::window_size(ctx, &name) {
+                    *height = h;
+                    let up = h * (slot as i32 + 1) + CARD_GAP * slot as i32 + CARD_EDGE;
+                    win::place(ctx, &name, PxRect { x: on.x + CARD_EDGE, y: on.y + on.h - up, w, h }, quiet);
+                    win::round_corners(&name);
                 }
-                if ctx.input(|i| i.viewport().close_requested()) {
-                    return Some(CardAct::Close);
-                }
-                egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| card_ui(ui, doc, copied)).inner
-            });
-        }
-        self.card = Some((id, frames.saturating_add(1)));
-        match act {
-            None => {}
-            Some(CardAct::Close) => self.card = None,
-            Some(CardAct::Copy) => {
-                if self.copy(id) {
-                    self.card = None;
-                }
+                ctx.request_repaint();
             }
-            Some(CardAct::Save) => self.save(ctx, id, self.settings.ask_where),
-            Some(CardAct::Edit) => {
-                self.card = None;
-                self.open(id);
-                self.show();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                return Some(CardAct::Close);
             }
-        }
+            egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| card_ui(ui, doc, copied, several)).inner
+        })
     }
 
     fn open(&mut self, id: u64) {
@@ -884,7 +940,7 @@ impl App {
     /// `--screenshot`: draw about 120 frames, save the picture, leave.
     fn self_portrait(&mut self, ctx: &egui::Context) {
         let Some(path) = self.args.shot.clone() else { return };
-        if self.live() && (self.entries.is_empty() || self.card.is_some()) {
+        if self.live() && (self.entries.is_empty() || !self.cards.is_empty()) {
             return;
         }
         ctx.request_repaint();
@@ -948,7 +1004,7 @@ impl App {
             if self.entries.is_empty() { self.welcome(ctx) } else { self.editing(ctx) }
             self.prefs_window(ctx);
             self.help_window(ctx);
-            self.show_card(ctx);
+            self.show_cards(ctx);
             self.show_toast(ctx);
             self.closing(ctx);
         }
@@ -975,6 +1031,11 @@ impl App {
     }
 
     #[cfg(test)]
+    pub fn previews(&self) -> Vec<u64> {
+        self.cards.iter().map(|c| c.id).collect()
+    }
+
+    #[cfg(test)]
     pub fn count(&self) -> usize {
         self.entries.len()
     }
@@ -996,9 +1057,10 @@ enum CardAct {
     Save,
     Edit,
     Close,
+    CloseAll,
 }
 
-fn card_ui(ui: &mut Ui, doc: &Doc, copied: bool) -> Option<CardAct> {
+fn card_ui(ui: &mut Ui, doc: &Doc, copied: bool, several: bool) -> Option<CardAct> {
     let r = Rect::from_min_size(ui.max_rect().min, CARD_SIZE);
     let p = ui.painter().clone();
     p.rect(r, 10, BAR, Stroke::new(1.0, EDGE), StrokeKind::Inside);
@@ -1014,8 +1076,9 @@ fn card_ui(ui: &mut Ui, doc: &Doc, copied: bool) -> Option<CardAct> {
     let close = ui.interact(x, ui.id().with("close"), Sense::click());
     p.circle_filled(x.center(), 12.0, if close.hovered() { EDGE } else { Color32::from_black_alpha(190) });
     theme::icon(&p, x.shrink(4.0), Icon::Close, Color32::WHITE);
-    if close.on_hover_text("Close the preview").clicked() {
-        act = Some(CardAct::Close);
+    let tip = if several { "Close the preview. Hold Shift to close them all" } else { "Close the preview" };
+    if close.on_hover_text(tip).clicked() {
+        act = Some(if ui.input(|i| i.modifiers.shift) { CardAct::CloseAll } else { CardAct::Close });
     }
     let row = Rect::from_min_max(pos2(r.min.x + 10.0, r.max.y - 43.0), r.max - vec2(10.0, 10.0));
     let w = (row.width() - 12.0) / 3.0;
