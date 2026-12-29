@@ -1,0 +1,327 @@
+//! Drives the real screens with made-up mouse and keyboard input, without a window.
+
+use crate::Args;
+use crate::annot::{Ann, Kind, export};
+use crate::app::{App, write_picture};
+use eframe::egui::{self, Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use image::{Rgba, RgbaImage};
+
+struct Rig {
+    ctx: egui::Context,
+    app: App,
+    time: f64,
+}
+
+impl Rig {
+    fn new(demo: &str) -> Self {
+        let ctx = egui::Context::default();
+        let app = App::build(&ctx, Args { demo: Some(demo.into()), ..Default::default() });
+        let mut r = Self { ctx, app, time: 0.0 };
+        r.step(vec![]);
+        r.step(vec![]);
+        r
+    }
+    fn step(&mut self, events: Vec<Event>) {
+        self.time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1160.0, 760.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let app = &mut self.app;
+        let _ = self.ctx.run(input, |ctx| app.ui(ctx));
+    }
+    fn button(&mut self, pos: Pos2, pressed: bool) {
+        self.step(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE },
+        ]);
+    }
+    /// Positions are picture pixels.
+    fn drag(&mut self, a: Pos2, b: Pos2) {
+        let v = self.app.current().1.view;
+        let (a, b) = (v.to_screen(a), v.to_screen(b));
+        self.step(vec![Event::PointerMoved(a)]);
+        self.button(a, true);
+        self.step(vec![Event::PointerMoved(a + (b - a) * 0.5)]);
+        self.step(vec![Event::PointerMoved(b)]);
+        self.button(b, false);
+        self.step(vec![]);
+        self.time += 1.0;
+    }
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1160.0, 760.0))),
+                time: Some(self.time),
+                modifiers,
+                events: vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }],
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let _ = self.ctx.run(input, |ctx| app.ui(ctx));
+        }
+        self.step(vec![]);
+    }
+    fn anns(&mut self) -> Vec<Ann> {
+        self.app.current().0.anns.clone()
+    }
+    fn clear(&mut self) {
+        self.app.current().0.anns.clear();
+        self.step(vec![]);
+    }
+}
+
+fn near(a: Pos2, b: Pos2) -> bool {
+    a.distance(b) < 2.5
+}
+
+#[test]
+fn draws_each_kind_and_undoes() {
+    let mut r = Rig::new("editor");
+    r.clear();
+    let tools = [
+        (Key::A, Kind::Arrow),
+        (Key::L, Kind::Line),
+        (Key::R, Kind::Rect),
+        (Key::F, Kind::Fill),
+        (Key::O, Kind::Ellipse),
+        (Key::P, Kind::Pen),
+        (Key::H, Kind::Highlight),
+        (Key::N, Kind::Step),
+        (Key::B, Kind::Pixelate),
+    ];
+    for (n, (key, kind)) in tools.iter().enumerate() {
+        r.key(*key, Modifiers::NONE);
+        let (a, b) = (pos2(100.0 + n as f32 * 150.0, 200.0), pos2(200.0 + n as f32 * 150.0, 500.0));
+        r.drag(a, b);
+        let all = r.anns();
+        assert_eq!(all.len(), n + 1, "{kind:?}");
+        assert_eq!(all[n].kind, *kind);
+        if !matches!(kind, Kind::Pen | Kind::Step) {
+            assert!(near(all[n].a, a) && near(all[n].b, b), "{:?}", all[n]);
+        }
+    }
+    for left in (0..tools.len()).rev() {
+        r.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(r.anns().len(), left);
+    }
+    r.key(Key::Y, Modifiers::COMMAND);
+    assert_eq!(r.anns().len(), 1);
+}
+
+#[test]
+fn moves_reshapes_and_deletes() {
+    let mut r = Rig::new("editor");
+    r.clear();
+    r.key(Key::F, Modifiers::NONE);
+    r.drag(pos2(300.0, 300.0), pos2(600.0, 500.0));
+    r.key(Key::V, Modifiers::NONE);
+    r.drag(pos2(450.0, 400.0), pos2(550.0, 450.0));
+    let a = r.anns()[0].clone();
+    assert!(near(a.a, pos2(400.0, 350.0)) && near(a.b, pos2(700.0, 550.0)), "{a:?}");
+    r.drag(pos2(700.0, 550.0), pos2(900.0, 800.0));
+    let a = r.anns()[0].clone();
+    assert!(near(a.a, pos2(400.0, 350.0)) && near(a.b, pos2(900.0, 800.0)), "{a:?}");
+    r.key(Key::Delete, Modifiers::NONE);
+    assert!(r.anns().is_empty());
+}
+
+#[test]
+fn types_text() {
+    let mut r = Rig::new("editor");
+    r.clear();
+    r.key(Key::T, Modifiers::NONE);
+    r.drag(pos2(400.0, 400.0), pos2(400.0, 400.0));
+    r.step(vec![]);
+    r.step(vec![Event::Text("Fair".into())]);
+    // Letters are text here, not tool shortcuts.
+    r.key(Key::R, Modifiers::NONE);
+    r.drag(pos2(1000.0, 900.0), pos2(1000.0, 900.0));
+    let all = r.anns();
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].kind, all[0].text.as_str()), (Kind::Text, "Fair"));
+}
+
+#[test]
+fn crops_and_undoes_the_crop() {
+    let mut r = Rig::new("editor");
+    r.key(Key::C, Modifiers::NONE);
+    r.drag(pos2(200.0, 100.0), pos2(1000.0, 600.0));
+    r.key(Key::Enter, Modifiers::NONE);
+    let out = r.app.current().0.export();
+    assert!(out.width().abs_diff(800) <= 4 && out.height().abs_diff(500) <= 4, "{:?}", out.dimensions());
+    // Marks land where they are drawn after a crop too.
+    r.key(Key::R, Modifiers::NONE);
+    r.drag(pos2(400.0, 300.0), pos2(500.0, 400.0));
+    assert!(near(r.anns().last().unwrap().a, pos2(400.0, 300.0)));
+    r.key(Key::Z, Modifiers::COMMAND);
+    r.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(r.app.current().0.export().dimensions(), (1600, 1000));
+}
+
+#[test]
+fn picks_an_area_and_a_window() {
+    let mut r = Rig::new("area");
+    // Let go of the ready-made selection first, then drag a new one.
+    r.button(pos2(116.0, 76.0), true);
+    r.step(vec![Event::PointerMoved(pos2(400.0, 300.0))]);
+    r.button(pos2(696.0, 456.0), false);
+    r.step(vec![]);
+    assert_eq!(r.app.count(), 1);
+    assert_eq!(r.app.current().0.export().dimensions(), (800, 500));
+
+    let mut r = Rig::new("window");
+    r.button(pos2(580.0, 270.0), true);
+    r.step(vec![]);
+    assert_eq!(r.app.count(), 1);
+    assert_eq!(r.app.current().0.export().dimensions(), (1504, 190));
+}
+
+#[test]
+fn escape_cancels_picking() {
+    let mut r = Rig::new("area");
+    r.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(r.app.count(), 0);
+}
+
+#[test]
+fn export_paints_exact_colours() {
+    let base = RgbaImage::from_fn(200, 120, |x, _| if x % 2 == 0 { Rgba([0, 0, 0, 255]) } else { Rgba([200, 100, 50, 255]) });
+    let full = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 120.0));
+    let mut fill = Ann::new(Kind::Fill, pos2(20.0, 20.0), Color32::from_rgb(10, 200, 30), 5.0);
+    fill.b = pos2(80.0, 80.0);
+    let mut mark = Ann::new(Kind::Highlight, pos2(100.0, 20.0), Color32::from_rgb(255, 212, 0), 5.0);
+    mark.b = pos2(180.0, 100.0);
+    let out = export(&base, &[fill, mark], full);
+    assert_eq!(out.get_pixel(50, 50).0, [10, 200, 30, 255]);
+    assert_eq!(out.get_pixel(5, 5), base.get_pixel(5, 5));
+    // A see-through mark is even all over: no seam where its triangles meet.
+    for y in 25..95 {
+        for x in (106..174).step_by(2) {
+            assert_eq!(out.get_pixel(x, y), out.get_pixel(106, 25), "{x},{y}");
+        }
+    }
+    // Nothing of the hidden pixels is left between the blocks.
+    let mut hide = Ann::new(Kind::Pixelate, pos2(0.0, 0.0), Color32::RED, 5.0);
+    hide.b = pos2(200.0, 120.0);
+    let out = export(&base, &[hide], full);
+    assert!(out.pixels().all(|p| p.0[0] > 60 && p.0[0] < 140));
+}
+
+#[test]
+fn saves_png_and_jpeg() {
+    let dir = std::env::temp_dir().join(format!("quick-capture-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = crate::demo::picture();
+    for (name, saved) in [("a.png", "a.png"), ("b.jpg", "b.jpg"), ("c", "c.png"), ("d v1.2", "d v1.2.png")] {
+        let path = write_picture(&img, dir.join(name)).unwrap();
+        assert_eq!(path, dir.join(saved));
+        assert_eq!(image::open(&path).unwrap().to_rgba8().dimensions(), (1600, 1000));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// In a clipboard of its own, so the person's clipboard stays as it is.
+#[cfg(windows)]
+#[test]
+fn copies_the_picture() {
+    use windows_sys::Win32::System::StationsAndDesktops::{CreateWindowStationW, SetProcessWindowStation};
+    unsafe {
+        let station = CreateWindowStationW(std::ptr::null(), 0, 0x37F, std::ptr::null());
+        assert!(!station.is_null() && SetProcessWindowStation(station) != 0);
+    }
+    let img = crate::demo::picture();
+    crate::app::put_on_clipboard(img.clone()).unwrap();
+    let back = arboard::Clipboard::new().unwrap().get_image().unwrap();
+    assert_eq!((back.width, back.height), (1600, 1000));
+    assert!(back.bytes.as_ref() == img.as_raw().as_slice());
+}
+
+/// Run by hand after changing the icon: `cargo test write_icon -- --ignored`.
+#[test]
+#[ignore]
+fn write_icon() {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+    let frames: Vec<IcoFrame> = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+        .iter()
+        .map(|s| IcoFrame::as_png(crate::demo::draw_icon(*s).as_raw(), *s, *s, image::ExtendedColorType::Rgba8).unwrap())
+        .collect();
+    crate::demo::draw_icon(1024).save("packaging/icon.png").unwrap();
+    IcoEncoder::new(std::fs::File::create("icon.ico").unwrap()).encode_images(&frames).unwrap();
+}
+
+/// In a settings store of its own, so the person's Windows settings stay as they are.
+#[cfg(windows)]
+#[test]
+fn starts_with_windows_when_asked() {
+    use crate::win::{set_start_with_windows, starts_with_windows};
+    use windows_sys::Win32::System::Registry::{KEY_ALL_ACCESS, RegCloseKey, RegLoadAppKeyW};
+    let dir = std::env::temp_dir().join(format!("quick-capture-store-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file: Vec<u16> = dir.join("store").to_string_lossy().encode_utf16().chain([0]).collect();
+    let mut root = std::ptr::null_mut();
+    assert_eq!(unsafe { RegLoadAppKeyW(file.as_ptr(), &mut root, KEY_ALL_ACCESS, 0, 0) }, 0);
+    assert!(!starts_with_windows(root));
+    assert!(set_start_with_windows(root, true) && starts_with_windows(root));
+    assert!(set_start_with_windows(root, false) && !starts_with_windows(root));
+    assert!(set_start_with_windows(root, false), "turning it off twice is fine");
+    unsafe { RegCloseKey(root) };
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chooses_shortcuts() {
+    use crate::settings::{ALT, CTRL, Heard, Hotkey, SHIFT, default_keys, listen};
+    let mut r = Rig::new("shortcuts");
+    let key = Hotkey { mods: CTRL | SHIFT, key: 0x41 };
+    // Ctrl, Shift and A held down.
+    assert_eq!(r.app.choose(0, &[0x11, 0x10, 0x41]).keys[0], Some(key));
+    assert_eq!(key.text(), "Ctrl+Shift+A");
+    // The same keys for another capture move there.
+    let keys = r.app.choose(2, &[0x11, 0x10, 0x41]).keys;
+    assert_eq!((keys[0], keys[2]), (None, Some(key)));
+    // Esc and a bare letter change nothing; Print Screen is fine alone.
+    assert_eq!(r.app.choose(1, &[0x1B]).keys[1], default_keys()[1]);
+    assert_eq!(listen(|k| k == 0x41), Heard::Unsafe);
+    assert_eq!(listen(|k| k == 0x12), Heard::Nothing);
+    assert_eq!(listen(|k| k == 0x2C), Heard::Keys(Hotkey { mods: 0, key: 0x2C }));
+    assert_eq!(default_keys()[0].unwrap(), Hotkey { mods: ALT | SHIFT, key: 0x34 });
+    let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
+    assert_eq!(default_keys()[0].unwrap().text(), format!("{alt}+Shift+4"));
+    r.step(vec![]);
+}
+
+#[test]
+fn keeps_preferences() {
+    use crate::settings::{Hotkey, Settings};
+    let dir = std::env::temp_dir().join(format!("quick-capture-prefs-{}", std::process::id()));
+    let file = dir.join("in").join("settings.txt");
+    assert_eq!(Settings::load(&file), Settings::default());
+    let mut s = Settings { close_to_tray: true, ask_where: false, jpeg: true, folder: dir.join("Bilder æøå = 1"), ..Default::default() };
+    s.keys = [Some(Hotkey { mods: 0, key: 0x2C }), None, s.keys[2]];
+    s.save(&file).unwrap();
+    s.save(&file).unwrap();
+    assert_eq!(Settings::load(&file), s);
+    std::fs::write(&file, "key_area=99 1\nkey_full=0 65\njpeg=maybe\nnonsense").unwrap();
+    assert_eq!(Settings::load(&file), Settings::default());
+    let a = crate::app::free_name(&dir, "x", "png");
+    std::fs::write(&a, "").unwrap();
+    assert_eq!(crate::app::free_name(&dir, "x", "png"), dir.join("x (2).png"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn starts_at_sign_in_when_asked() {
+    use crate::win::{set_start_with_windows, starts_with_windows};
+    let dir = std::env::temp_dir().join(format!("quick-capture-home-{}", std::process::id()));
+    let root = Some(dir.as_path());
+    assert!(!starts_with_windows(root));
+    assert!(set_start_with_windows(root, true) && starts_with_windows(root));
+    assert!(set_start_with_windows(root, false) && !starts_with_windows(root));
+    assert!(set_start_with_windows(root, false), "turning it off twice is fine");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

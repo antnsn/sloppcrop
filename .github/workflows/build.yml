@@ -1,0 +1,26 @@
+# Builds and tests the app on real Windows, Mac and Linux machines when this folder is a GitHub project.
+name: Build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, file: target/release/quick-capture.exe }
+          - { os: macos-latest, name: mac, file: dist/quick-capture-mac.zip }
+          - { os: ubuntu-latest, name: linux, file: dist/quick-capture-linux.tar.gz }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release
+      - if: matrix.name == 'windows'
+        run: cargo build --release
+      - if: matrix.name != 'windows'
+        run: sh packaging/${{ matrix.name }}.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quick-capture-${{ matrix.name }}
+          path: ${{ matrix.file }}
