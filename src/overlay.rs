@@ -15,6 +15,8 @@ pub struct Overlay {
     pub wins: Vec<WinInfo>,
     pub start: Option<Pos2>,
     pub placed: bool,
+    /// Frames still to draw before the person gets to see it.
+    pub unseen: u8,
     /// Stands in for the pointer when showing a demo.
     pub demo_pos: Option<Pos2>,
 }

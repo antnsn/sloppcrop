@@ -86,5 +86,7 @@ fn main() -> eframe::Result {
         }));
     }
     options.persist_window = false;
+    // Windows never shows half-drawn windows anyway, and waiting for the display in every window we draw adds up.
+    options.vsync = !cfg!(windows);
     eframe::run_native(app::TITLE, options, Box::new(|cc| Ok(Box::new(app::App::new(cc, args)))))
 }

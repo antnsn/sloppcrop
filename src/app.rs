@@ -5,7 +5,7 @@ mod prefs;
 
 use crate::Args;
 use crate::demo;
-use crate::editor::{Doc, Editor, texture};
+use crate::editor::{Doc, Editor, screen_texture, texture};
 use crate::overlay::{Overlay, Pick};
 use crate::settings::{MODES, Settings};
 use crate::theme::{self, ACCENT, BAR, CANVAS, EDGE, Icon, MUTED, RAISED, TEXT, WARN, icon_button};
@@ -43,7 +43,7 @@ pub enum Msg {
 enum Phase {
     Idle,
     /// Our windows were just made invisible to captures; give Windows a moment to redraw.
-    Waiting { mode: Mode, mon: Monitor, since: Instant },
+    Waiting { mode: Mode, mon: Monitor, until: Instant },
     Picking(Box<Overlay>),
 }
 
@@ -84,6 +84,9 @@ pub struct App {
     ctx: egui::Context,
     /// Our window was taken off the screen for a capture and should come back.
     put_back: bool,
+    /// Where the picker window waits, hidden, for the next capture.
+    picker_at: Option<PxRect>,
+    picker_ready: bool,
 }
 
 impl App {
@@ -131,6 +134,8 @@ impl App {
             started: Instant::now(),
             ctx: ctx.clone(),
             put_back: false,
+            picker_at: None,
+            picker_ready: false,
         };
         app.start_demo(ctx);
         app
@@ -152,6 +157,7 @@ impl App {
                     start: (mode == Mode::Area).then_some(pos2(300.0, 200.0)),
                     placed: true,
                     demo_pos: Some(pos2(820.0, 420.0)),
+                    unseen: 0,
                 }));
             }
             "live" => {}
@@ -203,8 +209,17 @@ impl App {
                 self.put_back = true;
             }
         }
+        let wait = if win::HIDE_FIRST {
+            350
+        } else if !cfg!(windows) {
+            140
+        } else if win::on_screen() {
+            50
+        } else {
+            0
+        };
         win::hide_from_capture(true);
-        self.phase = Phase::Waiting { mode, mon: win::monitor_at_cursor(), since: Instant::now() };
+        self.phase = Phase::Waiting { mode, mon: win::monitor_at_cursor(), until: Instant::now() + Duration::from_millis(wait) };
     }
 
     fn add(&mut self, ctx: &egui::Context, img: RgbaImage) -> u64 {
@@ -245,9 +260,21 @@ impl App {
         }
     }
 
+    /// Between captures: the picker window, hidden and empty but the right size.
+    fn keep_picker(&mut self, ctx: &egui::Context) {
+        let at = *self.picker_at.get_or_insert_with(|| win::monitor_at_cursor().full);
+        let ready = &mut self.picker_ready;
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("overlay"), picker_window(self.args.shot.is_some()), |ctx, _| {
+            if !*ready {
+                *ready = win::prepare_picker(OVERLAY, at);
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+        });
+    }
+
     fn step_capture(&mut self, ctx: &egui::Context) {
-        if let Phase::Waiting { mode, mon, since } = self.phase {
-            let left = Duration::from_millis(if win::HIDE_FIRST { 350 } else { 140 }).saturating_sub(since.elapsed());
+        if let Phase::Waiting { mode, mon, until } = self.phase {
+            let left = until.saturating_duration_since(Instant::now());
             if !left.is_zero() {
                 ctx.request_repaint_after(left);
                 return;
@@ -277,8 +304,8 @@ impl App {
                     self.captured(ctx, img);
                 }
                 Ok(img) => {
-                    let tex = texture(ctx, &img);
-                    self.phase = Phase::Picking(Box::new(Overlay { mode, img, tex, mon, wins, start: None, placed: false, demo_pos: None }));
+                    let tex = screen_texture(ctx, &img);
+                    self.phase = Phase::Picking(Box::new(Overlay { mode, img, tex, mon, wins, start: None, placed: false, unseen: if win::KEEP_PICKER { 3 } else { 1 }, demo_pos: None }));
                 }
             }
         }
@@ -290,35 +317,43 @@ impl App {
         } else {
             let full = ov.mon.full;
             let ppp = ctx.pixels_per_point();
-            let mut b = ViewportBuilder::default()
-                .with_title(OVERLAY)
-                .with_decorations(false)
-                .with_resizable(false)
-                .with_taskbar(false)
-                .with_active(!quiet)
-                .with_window_level(if quiet { WindowLevel::AlwaysOnBottom } else { WindowLevel::AlwaysOnTop });
+            let mut b = picker_window(quiet);
             if cfg!(target_os = "linux") {
                 b = b.with_fullscreen(true);
             }
-            if !ov.placed {
+            // On Windows `cover` does this, in exact pixels; asking for almost the same size here would be slow.
+            if !cfg!(windows) && !ov.placed {
                 b = b
                     .with_position(pos2(full.x as f32, full.y as f32) / ppp)
                     .with_inner_size(vec2(full.w as f32, full.h as f32) / ppp);
             }
-            ctx.show_viewport_immediate(ViewportId::from_hash_of("overlay"), b, |ctx, _| {
+            self.picker_at = Some(full);
+            let res = ctx.show_viewport_immediate(ViewportId::from_hash_of("overlay"), b, |ctx, _| {
                 if !ov.placed {
                     ov.placed = win::cover(ctx, OVERLAY, full, quiet);
-                    if !quiet {
-                        win::focus(OVERLAY);
-                    }
                     ctx.request_repaint();
                 }
                 ov.ui(ctx)
-            })
+            });
+            // Unseen at first: a frame can take a moment to get from the graphics card to the window,
+            // and showing it before that would flash black.
+            if ov.placed && ov.unseen > 0 {
+                ov.unseen -= 1;
+                win::frame_done();
+                if ov.unseen == 0 {
+                    win::reveal(OVERLAY);
+                    if !quiet {
+                        win::focus(OVERLAY);
+                    }
+                }
+                ctx.request_repaint();
+            }
+            res
         };
         match pick {
             None => {}
             Some(Pick::Cancel) => {
+                win::put_away_picker(OVERLAY);
                 self.phase = Phase::Idle;
                 self.restore();
                 if !self.from_shortcut && !quiet {
@@ -326,6 +361,7 @@ impl App {
                 }
             }
             Some(Pick::Take(r)) => {
+                win::put_away_picker(OVERLAY);
                 let cut = image::imageops::crop_imm(&ov.img, r.x as u32, r.y as u32, r.w as u32, r.h as u32).to_image();
                 self.phase = Phase::Idle;
                 self.restore();
@@ -802,6 +838,10 @@ impl App {
         }
         self.messages(ctx);
         self.step_capture(ctx);
+        // Every time, also while waiting to capture: a window left out once is thrown away.
+        if win::KEEP_PICKER && self.background.is_some() && !matches!(self.phase, Phase::Picking(_)) {
+            self.keep_picker(ctx);
+        }
         let demo_pick = matches!(self.phase, Phase::Picking(_)) && matches!(self.args.demo.as_deref(), Some("area" | "window"));
         if !demo_pick {
             let hit = |k: Key, m: Modifiers| ctx.input_mut(|i| i.consume_key(m, k));
@@ -842,6 +882,17 @@ impl App {
     pub fn count(&self) -> usize {
         self.entries.len()
     }
+}
+
+fn picker_window(quiet: bool) -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_title(OVERLAY)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_active(!quiet)
+        .with_visible(!win::KEEP_PICKER) // Where it is kept, `cover` and `reveal` show it.
+        .with_window_level(if quiet { WindowLevel::AlwaysOnBottom } else { WindowLevel::AlwaysOnTop })
 }
 
 enum CardAct {

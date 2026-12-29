@@ -91,6 +91,14 @@ pub fn texture(ctx: &egui::Context, img: &RgbaImage) -> TextureHandle {
     ctx.load_texture("screenshot", color, options)
 }
 
+/// For a picture of the whole screen, shown at its own size: no smaller copies, which are slow to make.
+pub fn screen_texture(ctx: &egui::Context, img: &RgbaImage) -> TextureHandle {
+    // Nothing on a screen is see-through, so there is no alpha to work in.
+    let color = egui::ColorImage::from_rgba_premultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    let options = egui::TextureOptions { magnification: egui::TextureFilter::Nearest, ..Default::default() };
+    ctx.load_texture("screen", color, options)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     Select,

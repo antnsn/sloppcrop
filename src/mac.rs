@@ -16,6 +16,23 @@ use std::sync::{Arc, Mutex};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+/// Not looked into here: always allow time for our windows to leave the picture.
+pub fn on_screen() -> bool {
+    true
+}
+
+pub fn reveal(_: &str) {}
+
+pub fn frame_done() {}
+
+pub const KEEP_PICKER: bool = false;
+
+pub fn prepare_picker(_: &str, _: PxRect) -> bool {
+    true
+}
+
+pub fn put_away_picker(_: &str) {}
+
 pub const HIDE_FIRST: bool = false;
 
 pub fn own_shortcuts() -> bool {

@@ -92,11 +92,11 @@ mod imp {
                 if BitBlt(mem, 0, 0, r.w, r.h, screen, r.x, r.y, SRCCOPY | CAPTUREBLT) != 0 {
                     GdiFlush();
                     let raw = std::slice::from_raw_parts(bits as *const u8, r.w as usize * r.h as usize * 4);
-                    let mut v = raw.to_vec();
-                    v.chunks_exact_mut(4).for_each(|c| {
-                        c.swap(0, 2);
-                        c[3] = 255;
-                    });
+                    let mut v = vec![0u8; raw.len()];
+                    // Blue-green-red-unused to red-green-blue-opaque, in one pass: big screens have millions of these.
+                    for (to, c) in v.chunks_exact_mut(4).zip(raw.chunks_exact(4)) {
+                        to.copy_from_slice(&[c[2], c[1], c[0], 255]);
+                    }
                     data = Some(v);
                 }
                 SelectObject(mem, old);
@@ -134,7 +134,8 @@ mod imp {
 
     fn title(h: HWND) -> String {
         let mut buf = [0u16; 256];
-        let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), 256) };
+        // Not GetWindowText: for our own windows that waits until their thread has time to answer.
+        let n = unsafe { InternalGetWindowText(h, buf.as_mut_ptr(), 256) };
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
@@ -198,9 +199,79 @@ mod imp {
         false
     }
 
-    /// Puts the picker over the whole display.
-    pub fn cover(ctx: &egui::Context, name: &str, to: PxRect, quiet: bool) -> bool {
-        place(ctx, name, to, quiet)
+    /// Whether any of our windows can be seen, and so could end up in a capture.
+    pub fn on_screen() -> bool {
+        visible().into_iter().any(|h| {
+            let mut cloaked = 0u32;
+            unsafe {
+                DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as _, 4);
+                let mut r: RECT = std::mem::zeroed();
+                GetWindowRect(h, &mut r);
+                is_ours(h) && cloaked == 0 && IsIconic(h) == 0 && r.right > r.left && r.bottom > r.top
+            }
+        })
+    }
+
+    /// The picker is created hidden, so it can't be looked up among the visible windows.
+    fn picker(name: &str) -> Option<HWND> {
+        let mut v: Vec<HWND> = vec![];
+        unsafe { EnumWindows(Some(collect), &mut v as *mut _ as LPARAM) };
+        v.into_iter().find(|h| is_ours(*h) && title(*h) == name)
+    }
+
+    /// Puts the picker over the whole display, unseen until `reveal`: Windows would otherwise show it
+    /// empty, and fade it in, before there is anything drawn in it. True once it has the right size.
+    pub fn cover(_: &egui::Context, name: &str, to: PxRect, quiet: bool) -> bool {
+        let Some(h) = picker(name) else { return false };
+        unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(h, &mut r);
+            if IsWindowVisible(h) == 0 {
+                cloak(h, true);
+            }
+            let after = if quiet { HWND_BOTTOM } else { HWND_TOPMOST };
+            SetWindowPos(h, after, to.x, to.y, to.w, to.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            px(r) == to
+        }
+    }
+
+    /// Shows the picker, now that the picture is drawn in it.
+    pub fn reveal(name: &str) {
+        if let Some(h) = picker(name) {
+            cloak(h, false);
+        }
+    }
+
+    /// Waits until Windows has put what was drawn so far together.
+    pub fn frame_done() {
+        unsafe { DwmFlush() };
+    }
+
+    /// Whether the picker window is kept between captures. Making a window this big takes the
+    /// graphics driver a good part of a second, which is too long to wait after a shortcut.
+    pub const KEEP_PICKER: bool = true;
+
+    /// Gets the hidden picker ready for the next capture. True once it is.
+    pub fn prepare_picker(name: &str, to: PxRect) -> bool {
+        let Some(h) = picker(name) else { return false };
+        unsafe {
+            let on = 1i32;
+            DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED as u32, &on as *const _ as _, 4);
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(h, &mut r);
+            if px(r) != to {
+                SetWindowPos(h, std::ptr::null_mut(), to.x, to.y, to.w, to.h, SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+            px(r) == to
+        }
+    }
+
+    /// Takes the picker away again. Hiding it gives the keyboard back to the program behind it.
+    pub fn put_away_picker(name: &str) {
+        if let Some(h) = picker(name) {
+            cloak(h, true);
+            unsafe { ShowWindow(h, SW_HIDE) };
+        }
     }
 
     pub const HIDE_FIRST: bool = false;

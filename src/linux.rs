@@ -18,6 +18,23 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
 /// X has no way to leave a window out of a picture, so ours is hidden first.
+/// Our windows are always taken away first here, see `HIDE_FIRST`.
+pub fn on_screen() -> bool {
+    true
+}
+
+pub fn reveal(_: &str) {}
+
+pub fn frame_done() {}
+
+pub const KEEP_PICKER: bool = false;
+
+pub fn prepare_picker(_: &str, _: PxRect) -> bool {
+    true
+}
+
+pub fn put_away_picker(_: &str) {}
+
 pub const HIDE_FIRST: bool = true;
 
 type X = (RustConnection, u32);
