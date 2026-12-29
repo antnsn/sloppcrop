@@ -1,26 +1,74 @@
-# Builds and tests the app on real Windows, Mac and Linux machines when this folder is a GitHub project.
+# Tests the app and makes installers for Windows, Mac and Linux on every push.
+# Pushing a tag such as v0.1.0 also publishes them as a release.
 name: Build
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, name: windows, file: target/release/sloppcrop.exe }
-          - { os: macos-latest, name: mac, file: dist/sloppcrop-mac.zip }
-          - { os: ubuntu-latest, name: linux, file: dist/sloppcrop-linux.tar.gz }
+          - { os: windows-latest, name: windows }
+          - { os: macos-latest, name: mac }
+          # The oldest one still offered, so the result also runs on older distributions.
+          - { os: ubuntu-22.04, name: linux }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo test --release
-      - if: matrix.name == 'windows'
-        run: cargo build --release
-      - if: matrix.name != 'windows'
-        run: sh packaging/${{ matrix.name }}.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked
+      - name: Make the installer (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          ./packaging/windows.ps1
+      - name: Make the disk image (Mac)
+        if: matrix.name == 'mac'
+        env: { UNIVERSAL: "1" }
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          sh packaging/mac.sh
+      - name: Make the packages (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sh packaging/linux.sh
+          sudo apt-get update
+          sudo apt-get install -y ./dist/*.deb
+          test -x /usr/bin/sloppcrop
+      - uses: actions/upload-artifact@v7
         with:
           name: sloppcrop-${{ matrix.name }}
-          path: ${{ matrix.file }}
+          if-no-files-found: error
+          path: |
+            dist/*-setup.exe
+            dist/*.dmg
+            dist/*.deb
+            dist/*.tar.gz
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: files, merge-multiple: true }
+      - run: |
+          cd files
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "SloppCrop $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

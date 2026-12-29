@@ -1,3 +1,17 @@
 target
 shots
 dist
+
+# Left behind by the tool that made the first version; never part of the project.
+agent-session.jsonl
+build-activity.log
+craft.json
+feed.json
+usage.json
+*.cany/
+/capture/
+/checks/
+/inbox/
+/pinned/
+/reference/
+*.dmg

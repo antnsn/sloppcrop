@@ -40,6 +40,11 @@ fn main() -> eframe::Result {
             "--screenshot" => args.shot = it.next().map(PathBuf::from),
             "--demo" => args.demo = it.next(),
             "--minimized" => args.minimized = true,
+            // For installers: closes the running copy, if any.
+            "--quit" => {
+                win::already_running("quit");
+                return Ok(());
+            }
             "--capture" => {
                 args.capture = match it.next().as_deref() {
                     Some("window") => Some(win::Mode::Window),

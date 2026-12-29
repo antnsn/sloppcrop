@@ -17,6 +17,7 @@ const SET_KEYS: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const SHOW: u32 = WM_APP + 3;
 const NOTE: u32 = WM_APP + 4;
+const QUIT: u32 = WM_APP + 5;
 const CLASS: &str = "SloppCropBackground";
 
 struct Shared {
@@ -87,7 +88,7 @@ impl Background {
     }
 }
 
-/// Whether the app is already running; if so it is told what to do (`show`, `area`, `window`, `full`).
+/// Whether the app is already running; if so it is told what to do (`show`, `area`, `window`, `full`, `quit`).
 pub fn already_running(what: &str) -> bool {
     unsafe {
         // Held until this program ends.
@@ -101,6 +102,8 @@ pub fn already_running(what: &str) -> bool {
         }
         if let Some(i) = ["area", "window", "full"].iter().position(|w| *w == what) {
             PostMessageW(h, WM_HOTKEY, i + 1, 0);
+        } else if what == "quit" {
+            PostMessageW(h, QUIT, 0, 0);
         } else if what == "show" {
             let mut pid = 0;
             GetWindowThreadProcessId(h, &mut pid);
@@ -218,6 +221,7 @@ unsafe extern "system" fn on_message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
             WM_HOTKEY if (1..=3).contains(&w) => s.send(Msg::Shortcut(MODES[w - 1])),
             SET_KEYS => reserve_keys(h, s),
             SHOW => s.send(Msg::Show),
+            QUIT => s.send(Msg::Quit),
             NOTE => {
                 let mut d = tray_data(h);
                 d.uFlags |= NIF_INFO;

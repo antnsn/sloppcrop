@@ -15,7 +15,7 @@ fn socket() -> PathBuf {
     dir.join("sloppcrop.sock")
 }
 
-/// Whether the app is already running; if so it is told what to do (`show`, `area`, `window`, `full`).
+/// Whether the app is already running; if so it is told what to do (`show`, `area`, `window`, `full`, `quit`).
 pub fn already_running(what: &str) -> bool {
     match UnixStream::connect(socket()) {
         Ok(mut s) => s.write_all(what.as_bytes()).is_ok(),
@@ -40,6 +40,7 @@ pub fn listen_for_copies(ctx: egui::Context, tx: Sender<Msg>) {
                 "area" => Msg::Shortcut(MODES[0]),
                 "window" => Msg::Shortcut(MODES[1]),
                 "full" => Msg::Shortcut(MODES[2]),
+                "quit" => Msg::Quit,
                 _ => continue,
             };
             let _ = tx.send(msg);
