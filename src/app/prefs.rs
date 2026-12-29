@@ -138,6 +138,9 @@ impl App {
                 self.say("The system didn't allow that change");
             }
         }
+        if tick(ui, &mut self.settings.look_for_updates, "Look for new versions once a day", "Asks GitHub, and sends nothing about you or your pictures.") {
+            self.look_for_updates.store(self.settings.look_for_updates, std::sync::atomic::Ordering::Relaxed);
+        }
         if !self.background.as_ref().is_none_or(|b| b.has_tray()) {
             ui.label(RichText::new("This desktop has no tray, so the app stays in the taskbar when minimized.").color(MUTED));
             return;

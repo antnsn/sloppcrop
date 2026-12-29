@@ -119,6 +119,8 @@ pub struct Settings {
     pub ask_where: bool,
     pub folder: PathBuf,
     pub jpeg: bool,
+    /// Look for new versions once a day.
+    pub look_for_updates: bool,
     /// The person has been told once where the app went when it hid in the tray.
     pub told_about_tray: bool,
 }
@@ -139,6 +141,7 @@ impl Default for Settings {
             ask_where: true,
             folder: home.join("Pictures"),
             jpeg: false,
+            look_for_updates: true,
             told_about_tray: false,
         }
     }
@@ -182,6 +185,7 @@ impl Settings {
                 "copy_new" => s.copy_at_once = flag(s.copy_at_once),
                 "ask_where" => s.ask_where = flag(s.ask_where),
                 "jpeg" => s.jpeg = flag(s.jpeg),
+                "look_for_updates" => s.look_for_updates = flag(s.look_for_updates),
                 "told_about_tray" => s.told_about_tray = flag(s.told_about_tray),
                 "folder" if !value.is_empty() => s.folder = value.into(),
                 _ => {
@@ -210,6 +214,7 @@ impl Settings {
             ("copy_new", self.copy_at_once),
             ("ask_where", self.ask_where),
             ("jpeg", self.jpeg),
+            ("look_for_updates", self.look_for_updates),
             ("told_about_tray", self.told_about_tray),
         ] {
             text += &format!("{name}={}\n", if on { "yes" } else { "no" });

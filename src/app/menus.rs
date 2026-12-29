@@ -19,6 +19,8 @@ enum Do {
     Fit,
     RealSize,
     Help,
+    Check,
+    Update,
 }
 
 fn item(ui: &mut Ui, on: bool, name: &str, keys: &str) -> bool {
@@ -42,6 +44,8 @@ impl App {
             Some(Do::Preferences(tab)) => self.open_prefs(tab),
             Some(Do::Help) => self.help = true,
             Some(Do::Tray) => self.to_tray(),
+            Some(Do::Check) => crate::update::check_now(self.tx.clone(), ctx.clone()),
+            Some(Do::Update) => self.update(ctx),
             Some(Do::Quit) => self.quit(ctx),
             Some(other) => {
                 let Some(e) = self.entries.get_mut(self.current) else { return };
@@ -140,7 +144,21 @@ impl App {
             if item(ui, true, "Keyboard shortcuts", "F1") {
                 act = Some(Do::Help);
             }
+            ui.separator();
+            if item(ui, true, "Check for updates", "") {
+                act = Some(Do::Check);
+            }
+            ui.add_enabled(false, Button::new(format!("SloppCrop {}", crate::update::THIS)));
         });
+        if let Some(found) = &self.found {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.downloading {
+                    ui.label(egui::RichText::new("Getting the update…").color(MUTED));
+                } else if theme::accent_button(ui, &format!("Update to {}", found.version)).clicked() {
+                    act = Some(Do::Update);
+                }
+            });
+        }
         act
     }
 

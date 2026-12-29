@@ -11,6 +11,7 @@ mod theme;
 mod tray;
 #[cfg(unix)]
 mod unix;
+mod update;
 mod win;
 #[cfg(test)]
 mod tests;

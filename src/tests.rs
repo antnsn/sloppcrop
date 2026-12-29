@@ -338,3 +338,23 @@ fn starts_at_sign_in_when_asked() {
     assert!(set_start_with_windows(root, false), "turning it off twice is fine");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn knows_a_newer_version() {
+    use crate::update::{read, take};
+    let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // of "abc"
+    let answer = |tag: &str, file: &str| format!(r#"{{"tag_name":"{tag}","assets":[{{"name":"x"}},{{"name":"{file}","digest":"sha256:{sum}"}}]}}"#);
+    let new = read(&answer("v0.10.0", "SloppCrop-0.10.0-windows-setup.exe"), "0.9.9").unwrap().unwrap();
+    assert_eq!((new.version.as_str(), new.sum.as_deref()), ("0.10.0", Some(sum)));
+    assert!(new.page().ends_with("/antnsn/sloppcrop/releases/tag/v0.10.0"));
+    assert_eq!(read(&answer("v1.2.3", "other.exe"), "1.2.2").unwrap().unwrap().sum, None);
+    for same_or_older in ["v1.2.3", "v1.2.2", "v0.9.9"] {
+        assert_eq!(read(&answer(same_or_older, "x"), "1.2.3").unwrap(), None);
+    }
+    for odd in ["v1.2", "1.2.4", "v1.2.4/../../evil", "v1.2.+4", "vnext"] {
+        assert!(read(&answer(odd, "x"), "1.2.3").is_err(), "{odd}");
+    }
+    assert!(read("<html>", "1.2.3").is_err());
+    assert_eq!(take(&b"abc"[..], sum).unwrap(), b"abc");
+    assert!(take(&b"abd"[..], sum).is_err());
+}

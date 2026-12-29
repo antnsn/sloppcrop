@@ -9,6 +9,7 @@ use crate::editor::{Doc, Editor, screen_texture, texture};
 use crate::overlay::{Overlay, Pick};
 use crate::settings::{MODES, Settings};
 use crate::theme::{self, ACCENT, BAR, CANVAS, EDGE, Icon, MUTED, RAISED, TEXT, WARN, icon_button};
+use crate::update::{self, Found};
 use crate::win::{self, Mode, Monitor, PxRect};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Event, FontId, Frame, Key, Layout, Margin, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui,
@@ -16,7 +17,8 @@ use eframe::egui::{
 };
 use image::RgbaImage;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -27,6 +29,7 @@ const OVERLAY: &str = "SloppCrop – select";
 const CARD: &str = "SloppCrop – preview";
 /// Older pictures are let go beyond this many.
 const KEEP: usize = 12;
+const SAVE_FIRST: &str = "Copy or save your marked-up pictures first, then update";
 const CARD_SIZE: egui::Vec2 = vec2(264.0, 212.0);
 
 pub enum Msg {
@@ -39,6 +42,8 @@ pub enum Msg {
     Folder(Option<PathBuf>),
     /// A new screenshot went to the clipboard by itself, or couldn't.
     Copied { doc: u64, ok: bool },
+    Checked { asked: bool, result: Result<Option<Found>, String> },
+    Downloaded(Result<PathBuf, String>),
     Saved { doc: u64, result: Result<PathBuf, String> },
     SaveCancelled,
 }
@@ -94,6 +99,10 @@ pub struct App {
     /// Where the picker window waits, hidden, for the next capture.
     picker_at: Option<PxRect>,
     picker_ready: bool,
+    /// A newer version, once one is found.
+    found: Option<Found>,
+    downloading: bool,
+    look_for_updates: Arc<AtomicBool>,
 }
 
 impl App {
@@ -105,6 +114,10 @@ impl App {
                 app.begin(mode, true);
             }
             app.background = Some(win::Background::start(cc.egui_ctx.clone(), app.tx.clone(), app.settings.keys, demo));
+            if !demo {
+                app.look_for_updates.store(app.settings.look_for_updates, Ordering::Relaxed);
+                update::watch(app.look_for_updates.clone(), app.tx.clone(), cc.egui_ctx.clone());
+            }
         }
         app
     }
@@ -146,6 +159,9 @@ impl App {
             put_back: false,
             picker_at: None,
             picker_ready: false,
+            found: None,
+            downloading: false,
+            look_for_updates: Arc::default(),
         };
         app.start_demo(ctx);
         app
@@ -483,9 +499,52 @@ impl App {
         }
     }
 
+    fn checked(&mut self, asked: bool, result: Result<Option<Found>, String>) {
+        match result {
+            Ok(Some(found)) => {
+                let news = self.found.as_ref() != Some(&found);
+                if news && !asked && self.in_tray {
+                    if let Some(b) = &self.background {
+                        b.announce(&found.version);
+                    }
+                }
+                self.found = Some(found);
+            }
+            Ok(None) if asked => self.say(format!("You have the newest version, {}", update::THIS)),
+            Err(e) if asked => self.say(format!("Couldn't look for updates: {e}")),
+            // Offline, most likely. There will be another day.
+            _ => {}
+        }
+    }
+
+    /// The person wants the new version.
+    fn update(&mut self, ctx: &egui::Context) {
+        let Some(found) = self.found.clone() else { return };
+        if !found.can_install() {
+            ctx.open_url(egui::OpenUrl::new_tab(found.page()));
+        } else if self.unsaved() > 0 {
+            self.say(SAVE_FIRST);
+        } else if !self.downloading {
+            self.downloading = true;
+            update::download(found, self.tx.clone(), ctx.clone());
+        }
+    }
+
     fn messages(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::Checked { asked, result } => self.checked(asked, result),
+                Msg::Downloaded(result) => {
+                    self.downloading = false;
+                    match result {
+                        Ok(_) if self.unsaved() > 0 => self.say(SAVE_FIRST),
+                        Ok(setup) => match update::install(&setup) {
+                            Ok(()) => self.quit(ctx),
+                            Err(e) => self.say(format!("Couldn't start the update: {e}")),
+                        },
+                        Err(e) => self.say(format!("Couldn't get the update: {e}")),
+                    }
+                }
                 Msg::Copied { doc, ok: true } => {
                     self.copied = Some(doc);
                     self.say(theme::keys("Copied. Paste it anywhere with Ctrl+V"));

@@ -196,6 +196,8 @@ impl Background {
 
     pub fn point_out(&self) {}
 
+    pub fn announce(&self, _: &str) {}
+
     pub fn stop(&self) {
         if let Some(t) = &self.tray {
             let _ = t.set_visible(false);

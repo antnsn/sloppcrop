@@ -56,9 +56,16 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\sloppcrop.exe"; Description: "{cm:LaunchProgram,SloppCrop}"; Flags: nowait postinstall skipifsilent
+; After an update from inside the app.
+Filename: "{app}\sloppcrop.exe"; Flags: nowait; Check: Relaunch
 
 [Code]
 const Running = 'Local\SloppCropRunning';
+
+function Relaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
 
 { Asks the running copy to close. False if it is still there after a few seconds. }
 function Closed(): Boolean;

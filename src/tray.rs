@@ -18,12 +18,17 @@ const TRAY: u32 = WM_APP + 2;
 const SHOW: u32 = WM_APP + 3;
 const NOTE: u32 = WM_APP + 4;
 const QUIT: u32 = WM_APP + 5;
+const NEWS: u32 = WM_APP + 6;
+/// The person clicked the note by the clock.
+const NOTE_CLICKED: u32 = WM_USER + 5;
 const CLASS: &str = "SloppCropBackground";
 
 struct Shared {
     hwnd: AtomicIsize,
     keys: Mutex<[Option<Hotkey>; 3]>,
     ok: Mutex<[bool; 3]>,
+    /// The new version to tell about.
+    news: Mutex<String>,
     ctx: egui::Context,
     tx: Sender<Msg>,
     /// Windows announces a restarted taskbar with this message; the icon must be added again.
@@ -49,7 +54,7 @@ impl Background {
     /// `demo` keeps a check apart from the copy the person is using.
     pub fn start(ctx: egui::Context, tx: Sender<Msg>, keys: [Option<Hotkey>; 3], demo: bool) -> Self {
         let taskbar = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
-        let shared = Shared { hwnd: AtomicIsize::new(0), keys: Mutex::new(keys), ok: Mutex::new([false; 3]), ctx, tx, taskbar };
+        let shared = Shared { hwnd: AtomicIsize::new(0), keys: Mutex::new(keys), ok: Mutex::new([false; 3]), news: Mutex::default(), ctx, tx, taskbar };
         if SHARED.set(shared).is_ok() {
             std::thread::spawn(move || unsafe { run(demo) });
         }
@@ -74,6 +79,14 @@ impl Background {
     pub fn point_out(&self) {
         if let Some(h) = self.hwnd() {
             unsafe { PostMessageW(h, NOTE, 0, 0) };
+        }
+    }
+
+    /// A note by the tray icon about a new version.
+    pub fn announce(&self, version: &str) {
+        if let (Some(s), Some(h)) = (SHARED.get(), self.hwnd()) {
+            *s.news.lock().unwrap() = version.into();
+            unsafe { PostMessageW(h, NEWS, 0, 0) };
         }
     }
 
@@ -229,8 +242,15 @@ unsafe extern "system" fn on_message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
                 put(&mut d.szInfo, "Click this icon to open it. Right-click for the menu.");
                 Shell_NotifyIconW(NIM_MODIFY, &d);
             }
+            NEWS => {
+                let mut d = tray_data(h);
+                d.uFlags |= NIF_INFO;
+                put(&mut d.szInfoTitle, &format!("SloppCrop {} is out", s.news.lock().unwrap()));
+                put(&mut d.szInfo, "Click here to open SloppCrop, then choose Update at the top.");
+                Shell_NotifyIconW(NIM_MODIFY, &d);
+            }
             TRAY => match l as u32 {
-                WM_LBUTTONUP => s.send(Msg::Show),
+                WM_LBUTTONUP | NOTE_CLICKED => s.send(Msg::Show),
                 WM_RBUTTONUP => tray_menu(h, s),
                 _ => {}
             },

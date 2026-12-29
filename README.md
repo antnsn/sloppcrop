@@ -33,6 +33,8 @@ No account, no cloud, no subscription, no "assistant" that wants to summarize yo
 
 **Something broke!** Sounds right. Open an issue.
 
+**Does it phone home?** Once a day it asks GitHub whether there is newer slop. It sends nothing about you or your pictures, and you can turn it off in Preferences.
+
 ## Install
 
 Get the file for your computer from the project's **Releases** page.
@@ -43,6 +45,8 @@ Get the file for your computer from the project's **Releases** page.
 | Mac, macOS 11 and later | `…-mac.dmg` | Drag SloppCrop to Applications. Not notarized, so macOS blocks the first start: allow it under **System Settings → Privacy & Security**. Allow **Screen Recording** there too. |
 | Debian, Ubuntu | `…-linux-amd64.deb` | `sudo apt install ./SloppCrop-….deb` |
 | Other Linux | `…-linux-x86_64.tar.gz` | Unpack and run `./install.sh`. |
+
+Updates: when there is a new version, an **Update** button appears at the top. On Windows one click does everything. On Mac and Linux it opens the download page, because we are lazy too.
 
 ## Build
 
