@@ -30,20 +30,31 @@ pub struct Ann {
     pub text: String,
     pub num: u32,
     pub color: Color32,
+    /// Thickness of lines, or the height of text.
     pub size: f32,
+    /// For text: one of `theme::faces`.
+    pub face: usize,
+    /// For highlights: darken everything else instead of colouring the area.
+    pub dim: bool,
+    /// For hiding details: smooth instead of blocks.
+    pub blur: bool,
 }
 
 impl Ann {
     pub fn new(kind: Kind, at: Pos2, color: Color32, size: f32) -> Self {
-        Self { kind, a: at, b: at, pts: vec![], text: String::new(), num: 0, color, size }
+        Self { kind, a: at, b: at, pts: vec![], text: String::new(), num: 0, color, size, face: 0, dim: false, blur: false }
     }
 
     pub fn is_box(&self) -> bool {
         matches!(self.kind, Kind::Rect | Kind::Fill | Kind::Ellipse | Kind::Highlight | Kind::Pixelate)
     }
 
-    pub fn text_px(&self) -> f32 {
-        self.size * 5.0 + 10.0
+    pub fn font(&self, scale: f32) -> FontId {
+        FontId::new(self.size * scale, crate::theme::family(self.face))
+    }
+
+    fn dims(&self) -> bool {
+        self.kind == Kind::Highlight && self.dim
     }
 
     pub fn step_radius(&self) -> f32 {
@@ -58,8 +69,7 @@ impl Ann {
                 r
             }
             Kind::Text => {
-                let font = FontId::proportional(self.text_px());
-                let size = ctx.fonts(|f| f.layout_no_wrap(self.text.clone(), font, self.color).size());
+                let size = ctx.fonts(|f| f.layout_no_wrap(self.text.clone(), self.font(1.0), self.color).size());
                 Rect::from_min_size(self.a, size)
             }
             Kind::Step => Rect::from_center_size(self.a, Vec2::splat(self.step_radius() * 2.0)),
@@ -150,7 +160,48 @@ pub fn ink_on(c: Color32) -> Color32 {
     if lum > 160.0 { Color32::from_rgb(25, 25, 28) } else { Color32::WHITE }
 }
 
-pub fn draw(p: &Painter, ann: &Ann, v: View, base: &RgbaImage) {
+/// The topmost mark at a spot. A dimming highlight comes last, or nothing inside it could be reached.
+pub fn topmost(ctx: &egui::Context, anns: &[Ann], p: Pos2, slack: f32) -> Option<usize> {
+    let find = |dims: bool| anns.iter().rposition(|a| a.dims() == dims && a.hit(ctx, p, slack));
+    find(false).or_else(|| find(true))
+}
+
+/// All marks on a picture. Dimming lies on the picture itself, under arrows and text, and is shared:
+/// two highlights leave two bright areas instead of darkening each other.
+pub fn draw_all<'a>(p: &Painter, anns: impl Iterator<Item = &'a Ann> + Clone, v: View, base: &RgbaImage) {
+    let full = Rect::from_min_size(Pos2::ZERO, vec2(base.width() as f32, base.height() as f32));
+    let bright: Vec<Rect> = anns.clone().filter(|a| a.dims()).map(|a| Rect::from_two_pos(a.a, a.b).intersect(full)).filter(|r| r.is_positive()).collect();
+    if bright.is_empty() {
+        anns.filter(|a| !a.dims()).for_each(|a| draw(p, a, v, base));
+        return;
+    }
+    // Blocks stand in for the picture, so they are dimmed with it.
+    anns.clone().filter(|a| a.kind == Kind::Pixelate).for_each(|a| draw(p, a, v, base));
+    dim_around(p, full, &bright, v);
+    anns.filter(|a| !a.dims() && a.kind != Kind::Pixelate).for_each(|a| draw(p, a, v, base));
+}
+
+fn dim_around(p: &Painter, full: Rect, bright: &[Rect], v: View) {
+    let cuts = |f: fn(&Rect) -> [f32; 2]| {
+        let mut all: Vec<f32> = bright.iter().chain([&full]).flat_map(f).collect();
+        all.sort_by(f32::total_cmp);
+        all.dedup();
+        all
+    };
+    let (xs, ys) = (cuts(|r| [r.min.x, r.max.x]), cuts(|r| [r.min.y, r.max.y]));
+    let mut mesh = Mesh::default();
+    for y in ys.windows(2) {
+        for x in xs.windows(2) {
+            let cell = Rect::from_min_max(pos2(x[0], y[0]), pos2(x[1], y[1]));
+            if !bright.iter().any(|b| b.contains(cell.center())) {
+                mesh.add_colored_rect(v.rect(cell), Color32::from_black_alpha(150));
+            }
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+fn draw(p: &Painter, ann: &Ann, v: View, base: &RgbaImage) {
     let (a, b, w) = (v.to_screen(ann.a), v.to_screen(ann.b), ann.size * v.scale);
     let stroke = Stroke::new(w, ann.color);
     let rect = Rect::from_two_pos(a, b);
@@ -205,8 +256,7 @@ pub fn draw(p: &Painter, ann: &Ann, v: View, base: &RgbaImage) {
             p.add(Shape::line(pts, stroke));
         }
         Kind::Text => {
-            let font = FontId::proportional(ann.text_px() * v.scale);
-            let galley = p.layout_no_wrap(ann.text.clone(), font, ann.color);
+            let galley = p.layout_no_wrap(ann.text.clone(), ann.font(v.scale), ann.color);
             p.galley(a, galley, ann.color);
         }
         Kind::Step => {
@@ -216,6 +266,7 @@ pub fn draw(p: &Painter, ann: &Ann, v: View, base: &RgbaImage) {
             let galley = p.layout_no_wrap(ann.num.to_string(), FontId::proportional(r * 1.25), ink);
             p.galley(a - galley.size() / 2.0, galley, ink);
         }
+        Kind::Pixelate if ann.blur => blur(p, ann, v, base),
         Kind::Pixelate => pixelate(p, ann, v, base),
     }
 }
@@ -246,6 +297,46 @@ fn pixelate(p: &Painter, ann: &Ann, v: View, base: &RgbaImage) {
     p.add(Shape::mesh(mesh));
 }
 
+/// Covers an area with a soft version of what it hides: colours averaged around the points of a grid,
+/// evened out with their neighbours, and blended from point to point.
+fn blur(p: &Painter, ann: &Ann, v: View, base: &RgbaImage) {
+    let full = Rect::from_min_size(Pos2::ZERO, vec2(base.width() as f32, base.height() as f32));
+    let area = Rect::from_two_pos(ann.a, ann.b).intersect(full);
+    if !area.is_positive() {
+        return;
+    }
+    let want = (ann.size + 4.0).max((area.area() / 40_000.0).sqrt());
+    let (nx, ny) = ((area.width() / want).ceil().max(1.0) as usize, (area.height() / want).ceil().max(1.0) as usize);
+    let step = vec2(area.width() / nx as f32, area.height() / ny as f32);
+    let (cols, rows) = (nx + 1, ny + 1);
+    let at = |i: usize| area.min + vec2((i % cols) as f32 * step.x, (i / cols) as f32 * step.y);
+    let mut soft: Vec<[f32; 3]> = (0..cols * rows)
+        .map(|i| {
+            let c = average(base, Rect::from_center_size(at(i), step.max(Vec2::splat(2.0))).intersect(full));
+            [c.r(), c.g(), c.b()].map(f32::from)
+        })
+        .collect();
+    for across in [true, false, true, false] {
+        let old = soft.clone();
+        for (i, c) in soft.iter_mut().enumerate() {
+            let (x, y) = ((i % cols) as i32, (i / cols) as i32);
+            let near = |d: i32| if across { (y * cols as i32 + (x + d).clamp(0, nx as i32)) as usize } else { ((y + d).clamp(0, ny as i32) * cols as i32 + x) as usize };
+            *c = std::array::from_fn(|k| [(-2, 1.0), (-1, 4.0), (0, 6.0), (1, 4.0), (2, 1.0)].iter().map(|(d, w)| old[near(*d)][k] * w).sum::<f32>() / 16.0);
+        }
+    }
+    let mut mesh = Mesh::default();
+    for (i, c) in soft.iter().enumerate() {
+        let [r, g, b] = c.map(|c| c.round() as u8);
+        mesh.colored_vertex(v.to_screen(at(i)), Color32::from_rgb(r, g, b));
+    }
+    for i in (0..cols * ny).filter(|i| i % cols < nx) {
+        let [a, b, c, d] = [i, i + 1, i + cols, i + cols + 1].map(|i| i as u32);
+        mesh.add_triangle(a, b, c);
+        mesh.add_triangle(c, b, d);
+    }
+    p.add(Shape::mesh(mesh));
+}
+
 fn average(img: &RgbaImage, r: Rect) -> Color32 {
     let (mut sum, mut n) = ([0u32; 3], 0u32);
     for y in r.min.y as u32..(r.max.y as u32).min(img.height()) {
@@ -263,7 +354,7 @@ fn average(img: &RgbaImage, r: Rect) -> Color32 {
 pub fn export(base: &RgbaImage, anns: &[Ann], crop: Rect) -> RgbaImage {
     let mut out = base.clone();
     if !anns.is_empty() {
-        paint_onto(&mut out, |p| anns.iter().for_each(|a| draw(p, a, View::IDENTITY, base)));
+        paint_onto(&mut out, |p| draw_all(p, anns.iter(), View::IDENTITY, base));
     }
     let (x, y) = (crop.min.x.round() as u32, crop.min.y.round() as u32);
     let (w, h) = (crop.width().round() as u32, crop.height().round() as u32);

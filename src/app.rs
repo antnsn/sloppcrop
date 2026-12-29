@@ -199,6 +199,15 @@ impl App {
                 self.add(ctx, demo::picture());
                 self.add(ctx, demo::picture());
                 self.entries[self.current].doc.anns = demo::marks();
+                if name == "dim" || name == "blur" {
+                    let anns = &mut self.entries[self.current].doc.anns;
+                    anns[0].blur = true;
+                    anns[1].dim = true;
+                    anns[1].b = pos2(700.0, 450.0);
+                    anns.iter_mut().for_each(|a| a.face = 5);
+                    use crate::annot::Kind;
+                    self.editor.tool = crate::editor::Tool::Draw(if name == "dim" { Kind::Text } else { Kind::Pixelate });
+                }
                 if name == "card" {
                     self.card = Some((self.entries[self.current].id, 0));
                 }
@@ -951,6 +960,13 @@ impl App {
         self.start_recording(i);
         self.heard(i, crate::settings::listen(|k| down.contains(&k)));
         &self.settings
+    }
+
+    #[cfg(test)]
+    pub fn restyle_text(&mut self, face: usize, size: f32) {
+        let doc = &mut self.entries[self.current].doc;
+        self.editor.set_face(doc, face);
+        self.editor.set_text_size(doc, size);
     }
 
     #[cfg(test)]

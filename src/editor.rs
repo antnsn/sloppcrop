@@ -8,8 +8,10 @@ use eframe::egui::{
 };
 use image::RgbaImage;
 
-/// Line thickness in picture pixels; text, numbers and blocks grow with it.
+/// Line thickness in picture pixels; numbers and blocks grow with it.
 pub const SIZES: [f32; 5] = [3.0, 5.0, 8.0, 12.0, 18.0];
+/// Text heights in picture pixels that the small and big A step through.
+const TEXT_SIZES: [f32; 12] = [12.0, 16.0, 20.0, 24.0, 30.0, 36.0, 48.0, 64.0, 80.0, 100.0, 140.0, 200.0];
 const FULL_UV: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 1.0, y: 1.0 } };
 
 pub struct Doc {
@@ -75,7 +77,7 @@ impl Doc {
         let view = View { offset: at.min - self.crop.min.to_vec2() * scale, scale };
         let p = p.with_clip_rect(at.intersect(p.clip_rect()));
         p.image(self.tex.id(), view.rect(self.full()), FULL_UV, Color32::WHITE);
-        self.anns.iter().for_each(|a| annot::draw(&p, a, view, &self.img));
+        annot::draw_all(&p, self.anns.iter(), view, &self.img);
         at
     }
 }
@@ -118,13 +120,16 @@ const TOOLS: [(Tool, Icon, Key, &str); 12] = [
     (Tool::Draw(Kind::Text), Icon::Text, Key::T, "Text (T)"),
     (Tool::Draw(Kind::Highlight), Icon::Highlight, Key::H, "Highlighter (H)"),
     (Tool::Draw(Kind::Step), Icon::Step, Key::N, "Numbered steps (N)"),
-    (Tool::Draw(Kind::Pixelate), Icon::Pixelate, Key::B, "Hide details with blocks (B)"),
+    (Tool::Draw(Kind::Pixelate), Icon::Pixelate, Key::B, "Hide details with blocks or blur (B)"),
 ];
 
 enum Drag {
     None,
     New(Ann),
-    Move { i: usize, last: Pos2, saved: bool },
+    /// `edit`: a click without a drag opens the text.
+    Move { i: usize, last: Pos2, saved: bool, edit: bool },
+    /// The text being typed.
+    Typing,
     Handle { i: usize, h: usize, saved: bool },
     Crop { grip: Option<usize>, start: Pos2, orig: Rect },
     Pan,
@@ -137,7 +142,24 @@ struct Typing {
     text: String,
     color: Color32,
     size: f32,
+    face: usize,
     frames: u32,
+    /// Where the field is on screen.
+    rect: Rect,
+}
+
+impl Typing {
+    fn as_mark(&self) -> Ann {
+        let mut a = Ann::new(Kind::Text, self.at, self.color, self.size);
+        a.face = self.face;
+        a.text = self.text.clone();
+        a
+    }
+
+    /// The edge around the field, to drag it by.
+    fn on_edge(&self, p: Pos2) -> bool {
+        self.rect.expand(14.0).contains(p) && !self.rect.contains(p)
+    }
 }
 
 pub struct Editor {
@@ -145,6 +167,10 @@ pub struct Editor {
     color: Color32,
     marker: Color32,
     size: usize,
+    text_size: f32,
+    face: usize,
+    dim: bool,
+    blur: bool,
     selected: Option<usize>,
     drag: Drag,
     typing: Option<Typing>,
@@ -152,6 +178,8 @@ pub struct Editor {
     zoom: Option<f32>,
     pan: Vec2,
     crop: Option<Rect>,
+    /// The text size is being dragged.
+    sizing: bool,
     pub view: View,
 }
 
@@ -162,12 +190,17 @@ impl Default for Editor {
             color: SWATCHES[0].0,
             marker: SWATCHES[2].0,
             size: 1,
+            text_size: 36.0,
+            face: 0,
+            dim: true,
+            blur: false,
             selected: None,
             drag: Drag::None,
             typing: None,
             zoom: None,
             pan: Vec2::ZERO,
             crop: None,
+            sizing: false,
             view: View::IDENTITY,
         }
     }
@@ -206,21 +239,19 @@ impl Editor {
         let empty = t.text.trim().is_empty();
         match t.i {
             Some(i) if i < doc.anns.len() => {
-                if doc.anns[i].text != t.text {
+                if doc.anns[i].text != t.text || doc.anns[i].a != t.at {
                     doc.remember();
                     if empty {
                         doc.anns.remove(i);
                         self.selected = None;
                     } else {
-                        doc.anns[i].text = t.text;
+                        doc.anns[i] = t.as_mark();
                     }
                 }
             }
             None if !empty => {
                 doc.remember();
-                let mut a = Ann::new(Kind::Text, t.at, t.color, t.size);
-                a.text = t.text;
-                doc.anns.push(a);
+                doc.anns.push(t.as_mark());
                 self.selected = Some(doc.anns.len() - 1);
             }
             _ => {}
@@ -295,16 +326,96 @@ impl Editor {
         }
     }
 
-    /// The colour and size a new mark gets, or those of the selected mark.
-    fn style(&self, doc: &Doc) -> (Color32, f32) {
-        match self.selected.and_then(|i| doc.anns.get(i)) {
-            Some(a) => (a.color, a.size),
-            None if self.tool == Tool::Draw(Kind::Highlight) => (self.marker, SIZES[self.size]),
-            None => (self.color, SIZES[self.size]),
+    /// What a new mark looks like.
+    fn fresh(&self, kind: Kind, at: Pos2) -> Ann {
+        let mut a = Ann::new(kind, at, self.color, SIZES[self.size]);
+        match kind {
+            Kind::Highlight => (a.color, a.dim) = (self.marker, self.dim),
+            Kind::Text => (a.size, a.face) = (self.text_size, self.face),
+            Kind::Pixelate => a.blur = self.blur,
+            _ => {}
+        }
+        a
+    }
+
+    /// The mark the options are about: the one typed or selected, or else the next one.
+    fn styled(&self, doc: &Doc) -> Ann {
+        if let Some(t) = &self.typing {
+            return t.as_mark();
+        }
+        match (self.selected.and_then(|i| doc.anns.get(i)), self.tool) {
+            (Some(a), _) => a.clone(),
+            (None, Tool::Draw(kind)) => self.fresh(kind, Pos2::ZERO),
+            _ => self.fresh(Kind::Arrow, Pos2::ZERO),
+        }
+    }
+
+    pub fn set_text_size(&mut self, doc: &mut Doc, size: f32) {
+        self.text_size = size.clamp(8.0, 300.0).round();
+        let size = self.text_size;
+        self.restyle(doc, |a| a.size = size);
+    }
+
+    pub fn set_face(&mut self, doc: &mut Doc, face: usize) {
+        self.face = face;
+        self.restyle(doc, |a| a.face = face);
+    }
+
+    pub fn set_dim(&mut self, doc: &mut Doc, dim: bool) {
+        self.dim = dim;
+        self.restyle(doc, |a| a.dim = dim);
+    }
+
+    pub fn set_blur(&mut self, doc: &mut Doc, blur: bool) {
+        self.blur = blur;
+        self.restyle(doc, |a| a.blur = blur);
+    }
+
+    fn text_options(&mut self, ui: &mut Ui, doc: &mut Doc, now: &Ann) {
+        let faces = theme::faces();
+        let show = |i: usize| egui::RichText::new(faces[i]).font(FontId::new(15.0, theme::family(i)));
+        let mut face = now.face.min(faces.len() - 1);
+        let list = egui::ComboBox::from_id_salt("font").width(150.0).height(400.0).selected_text(show(face));
+        list.show_ui(ui, |ui| (0..faces.len()).for_each(|i| { ui.selectable_value(&mut face, i, show(i)); })).response.on_hover_text("Font");
+        if face != now.face {
+            self.set_face(doc, face);
+        }
+        ui.add_space(6.0);
+        let letter = |px: f32| egui::Button::new(egui::RichText::new("A").size(px)).min_size(vec2(30.0, 30.0));
+        if ui.add(letter(11.0)).on_hover_text("Smaller text").clicked() {
+            let next = TEXT_SIZES.into_iter().rev().find(|s| *s < now.size).unwrap_or(now.size);
+            self.set_text_size(doc, next);
+        }
+        let mut size = now.size;
+        let number = egui::DragValue::new(&mut size).range(8.0..=300.0).speed(0.5).fixed_decimals(0).suffix(" px").update_while_editing(false);
+        let resp = ui.add_sized([62.0, 30.0], number).on_hover_text("Text size. Drag, or click and type a number");
+        if size.round() != now.size {
+            // One step to undo for a whole drag.
+            let first = !self.sizing;
+            self.sizing = resp.dragged();
+            if first {
+                self.set_text_size(doc, size);
+            } else {
+                self.text_size = size.round();
+                match (&mut self.typing, self.selected) {
+                    (Some(t), _) => t.size = size.round(),
+                    (None, Some(i)) => doc.anns[i].size = size.round(),
+                    _ => {}
+                }
+            }
+        }
+        if !resp.dragged() {
+            self.sizing = false;
+        }
+        if ui.add(letter(18.0)).on_hover_text("Bigger text").clicked() {
+            let next = TEXT_SIZES.into_iter().find(|s| *s > now.size).unwrap_or(now.size);
+            self.set_text_size(doc, next);
         }
     }
 
     pub fn options(&mut self, ui: &mut Ui, doc: &mut Doc) {
+        // The same for every tool, so nothing jumps when switching.
+        ui.set_min_height(34.0);
         if self.tool == Tool::Crop {
             let c = self.crop.unwrap_or(doc.crop);
             ui.label(egui::RichText::new(format!("Drag the corners, or drag a new area.   {} × {}", c.width(), c.height())).color(MUTED));
@@ -320,8 +431,30 @@ impl Editor {
             }
             return;
         }
-        let (color, size) = self.style(doc);
-        for (c, name) in SWATCHES {
+        let now = self.styled(doc);
+        let (color, size) = (now.color, now.size);
+        let ways = match now.kind {
+            Kind::Highlight => Some((now.dim, [(true, "Dim the rest", "Darken everything around the area"), (false, "Marker", "Colour the area like a highlighter pen")])),
+            Kind::Pixelate => {
+                let tip = "For secrets, a filled rectangle is safer";
+                Some((now.blur, [(false, "Blocks", tip), (true, "Blur", tip)]))
+            }
+            _ => None,
+        };
+        if let Some((is, ways)) = ways {
+            for (way, name, tip) in ways {
+                let on = is == way;
+                let button = egui::Button::new(egui::RichText::new(name).color(Color32::WHITE)).fill(if on { ACCENT } else { theme::RAISED });
+                if ui.add(button).on_hover_text(tip).clicked() && !on {
+                    if now.kind == Kind::Highlight { self.set_dim(doc, way) } else { self.set_blur(doc, way) }
+                }
+            }
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+        }
+        let colours = if now.kind == Kind::Pixelate || now.kind == Kind::Highlight && now.dim { &[][..] } else { &SWATCHES[..] };
+        for &(c, name) in colours {
             let (r, resp) = ui.allocate_exact_size(vec2(26.0, 30.0), Sense::click());
             let on = c == color;
             ui.painter().circle(r.center(), if on || resp.hovered() { 9.0 } else { 8.0 }, c, Stroke::new(1.0, EDGE));
@@ -337,10 +470,21 @@ impl Editor {
                 self.restyle(doc, |a| a.color = c);
             }
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(4.0);
-        for (n, s) in SIZES.into_iter().enumerate() {
+        if !colours.is_empty() {
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+        }
+        if now.kind == Kind::Text {
+            ui.scope(|ui| {
+                ui.spacing_mut().button_padding = vec2(8.0, 3.0);
+                ui.spacing_mut().interact_size.y = 30.0;
+                self.text_options(ui, doc, &now);
+            });
+        }
+        // Text has its own sizes, and a highlight has no lines.
+        let widths = if matches!(now.kind, Kind::Text | Kind::Highlight) { 0 } else { SIZES.len() };
+        for (n, s) in SIZES.into_iter().enumerate().take(widths) {
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
             let on = s == size;
             if on || resp.hovered() {
@@ -352,8 +496,10 @@ impl Editor {
                 self.restyle(doc, |a| a.size = s);
             }
         }
-        ui.add_space(4.0);
-        ui.separator();
+        if now.kind != Kind::Highlight {
+            ui.add_space(4.0);
+            ui.separator();
+        }
         if icon_button(ui, Icon::Undo, false, !doc.undo.is_empty(), "Undo (Ctrl+Z)").clicked() {
             self.undo(doc, false);
         }
@@ -378,9 +524,9 @@ impl Editor {
 
     fn restyle(&mut self, doc: &mut Doc, f: impl Fn(&mut Ann)) {
         if let Some(t) = &mut self.typing {
-            let mut a = Ann::new(Kind::Text, t.at, t.color, t.size);
+            let mut a = t.as_mark();
             f(&mut a);
-            (t.color, t.size) = (a.color, a.size);
+            (t.color, t.size, t.face) = (a.color, a.size, a.face);
             t.frames = 0;
             if t.i.is_none() {
                 return;
@@ -408,14 +554,11 @@ impl Editor {
         self.pointer(ui, &resp, doc, shown);
 
         let edited = self.typing.as_ref().and_then(|t| t.i);
-        for (i, a) in doc.anns.iter().enumerate().filter(|(i, _)| Some(*i) != edited) {
-            annot::draw(&p, a, view, &doc.img);
-            if self.selected == Some(i) {
-                self.outline(ui.ctx(), &clip, a);
-            }
-        }
-        if let Drag::New(a) = &self.drag {
-            annot::draw(&p, a, view, &doc.img);
+        let new = if let Drag::New(a) = &self.drag { Some(a) } else { None };
+        let marks = doc.anns.iter().enumerate().filter(|(i, _)| Some(*i) != edited).map(|(_, a)| a);
+        annot::draw_all(&p, marks.chain(new), view, &doc.img);
+        if let Some(i) = self.selected.filter(|i| Some(*i) != edited && *i < doc.anns.len()) {
+            self.outline(ui.ctx(), &clip, &doc.anns[i]);
         }
         if let Some(c) = self.crop {
             let r = view.rect(c);
@@ -498,7 +641,11 @@ impl Editor {
             ctx.request_repaint();
         }
         if pressed && resp.contains_pointer() {
-            if self.typing.is_some() {
+            if let Some(t) = &self.typing {
+                if t.on_edge(pos) {
+                    self.drag = Drag::Typing;
+                    return;
+                }
                 self.finish_text(doc);
                 self.selected = None;
                 return;
@@ -509,6 +656,8 @@ impl Editor {
             let over = self.selected.is_some_and(|i| handle_at(&doc.anns[i], raw, slack).is_some());
             ctx.set_cursor_icon(match self.tool {
                 _ if space => CursorIcon::Grab,
+                _ if self.typing.as_ref().is_some_and(|t| t.on_edge(pos)) => CursorIcon::Move,
+                Tool::Draw(Kind::Text) if doc.anns.iter().any(|a| a.kind == Kind::Text && a.hit(&ctx, raw, slack)) => CursorIcon::Move,
                 Tool::Crop | Tool::Draw(_) if !over => {
                     if self.tool == Tool::Draw(Kind::Text) { CursorIcon::Text } else { CursorIcon::Crosshair }
                 }
@@ -525,6 +674,13 @@ impl Editor {
                     doc.remember();
                     doc.anns.push(a);
                     self.selected = Some(doc.anns.len() - 1);
+                }
+                Drag::Move { i, saved: false, edit: true, .. } => self.edit_text(doc, i),
+                Drag::Typing => {
+                    // Back to typing.
+                    if let Some(t) = &mut self.typing {
+                        t.frames = 0;
+                    }
                 }
                 Drag::Crop { orig, .. } => {
                     // A stray click is not a new crop.
@@ -546,7 +702,7 @@ impl Editor {
         let a = &doc.anns[i];
         self.drag = Drag::None;
         self.selected = Some(i);
-        self.typing = Some(Typing { i: Some(i), at: a.a, text: a.text.clone(), color: a.color, size: a.size, frames: 0 });
+        self.typing = Some(Typing { i: Some(i), at: a.a, text: a.text.clone(), color: a.color, size: a.size, face: a.face, frames: 0, rect: Rect::NOTHING });
     }
 
     fn press(&mut self, ctx: &egui::Context, doc: &mut Doc, raw: Pos2, at: Pos2, slack: f32, space: bool) {
@@ -566,27 +722,29 @@ impl Editor {
             self.drag = Drag::Handle { i, h, saved: false };
             return;
         }
-        let hit = doc.anns.iter().rposition(|a| a.hit(ctx, raw, slack));
-        let (color, size) = (if self.tool == Tool::Draw(Kind::Highlight) { self.marker } else { self.color }, SIZES[self.size]);
+        let hit = annot::topmost(ctx, &doc.anns, raw, slack);
         match self.tool {
             Tool::Select | Tool::Crop => {
                 self.selected = hit;
                 if let Some(i) = hit {
-                    self.drag = Drag::Move { i, last: raw, saved: false };
+                    self.drag = Drag::Move { i, last: raw, saved: false, edit: false };
                 }
             }
             Tool::Draw(Kind::Text) => {
+                // Drag a text to move it, click it to change it.
                 if let Some(i) = hit.filter(|i| doc.anns[*i].kind == Kind::Text) {
-                    self.edit_text(doc, i);
+                    self.selected = Some(i);
+                    self.drag = Drag::Move { i, last: raw, saved: false, edit: true };
                     return;
                 }
                 self.selected = None;
-                let up = Ann::new(Kind::Text, at, color, size).text_px() * 0.6;
-                self.typing = Some(Typing { i: None, at: at - vec2(0.0, up), text: String::new(), color, size, frames: 0 });
+                let (color, size, face) = (self.color, self.text_size, self.face);
+                let at = at - vec2(0.0, size * 0.6);
+                self.typing = Some(Typing { i: None, at, text: String::new(), color, size, face, frames: 0, rect: Rect::NOTHING });
             }
             Tool::Draw(kind) => {
                 self.selected = None;
-                let mut a = Ann::new(kind, at, color, size);
+                let mut a = self.fresh(kind, at);
                 if kind == Kind::Step {
                     a.num = doc.anns.iter().map(|a| a.num).max().unwrap_or(0) + 1;
                 }
@@ -602,6 +760,11 @@ impl Editor {
         match &mut self.drag {
             Drag::None => {}
             Drag::Pan => self.pan += delta,
+            Drag::Typing => {
+                if let Some(t) = &mut self.typing {
+                    t.at += delta / self.view.scale;
+                }
+            }
             Drag::New(a) => match a.kind {
                 Kind::Step => a.a = at,
                 Kind::Pen => {
@@ -611,8 +774,9 @@ impl Editor {
                 }
                 _ => a.b = if shift { constrain(a.kind, a.a, at) } else { at },
             },
-            Drag::Move { i, last, saved } => {
-                if raw != *last {
+            Drag::Move { i, last, saved, .. } => {
+                // A click with a shaky hand is not a move.
+                if raw != *last && (*saved || raw.distance(*last) * self.view.scale > 3.0) {
                     if !*saved {
                         doc.remember();
                         *saved = true;
@@ -652,7 +816,7 @@ impl Editor {
 
     fn text_field(&mut self, ui: &Ui, doc: &mut Doc) {
         let Some(t) = &mut self.typing else { return };
-        let font = FontId::proportional((t.size * 5.0 + 10.0) * self.view.scale);
+        let font = t.as_mark().font(self.view.scale);
         let pos = self.view.to_screen(t.at);
         let mut done = false;
         egui::Area::new(Id::new("typing")).fixed_pos(pos).constrain(false).order(egui::Order::Middle).show(ui.ctx(), |ui| {
@@ -673,6 +837,7 @@ impl Editor {
                     .desired_width(width)
                     .frame(false),
             );
+            t.rect = r.rect;
             ui.painter().rect_stroke(r.rect.expand(3.0), 3, Stroke::new(1.0, ACCENT), StrokeKind::Outside);
             if t.frames < 2 {
                 r.request_focus();

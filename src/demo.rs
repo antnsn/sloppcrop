@@ -51,7 +51,7 @@ pub fn marks() -> Vec<Ann> {
         m.b = pos2(b.0, b.1);
         m
     };
-    let mut text = mark(Kind::Text, (820.0, 150.0), (820.0, 150.0), 0, 8.0);
+    let mut text = mark(Kind::Text, (820.0, 150.0), (820.0, 150.0), 0, 50.0);
     text.text = "Start here".into();
     let mut pen = mark(Kind::Pen, (500.0, 560.0), (500.0, 560.0), 5, 8.0);
     pen.pts = (0..80).map(|i| pos2(480.0 + i as f32 * 5.0, 560.0 + 28.0 * (i as f32 * 0.35).sin())).collect();

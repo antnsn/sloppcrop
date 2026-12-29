@@ -358,3 +358,96 @@ fn knows_a_newer_version() {
     assert_eq!(take(&b"abc"[..], sum).unwrap(), b"abc");
     assert!(take(&b"abd"[..], sum).is_err());
 }
+
+#[test]
+fn moves_and_restyles_text() {
+    let mut r = Rig::new("editor");
+    r.clear();
+    r.key(Key::T, Modifiers::NONE);
+    r.drag(pos2(400.0, 400.0), pos2(400.0, 400.0));
+    r.step(vec![Event::Text("Movable".into())]);
+    // By its edge, while it is being typed.
+    let v = r.app.current().1.view;
+    let edge = v.to_screen(pos2(400.0, 400.0)) - vec2(8.0, 0.0);
+    let go = |r: &mut Rig, from: Pos2, by: egui::Vec2| {
+        r.step(vec![Event::PointerMoved(from)]);
+        r.button(from, true);
+        r.step(vec![Event::PointerMoved(from + by)]);
+        r.button(from + by, false);
+        r.step(vec![]);
+    };
+    go(&mut r, edge, vec2(50.0, 30.0));
+    r.key(Key::Escape, Modifiers::NONE);
+    let a = r.anns()[0].clone();
+    assert!((a.a.x - 400.0 - 50.0 / v.scale).abs() < 3.0, "{a:?}");
+    // Afterwards, still with the text tool.
+    let inside = a.a + vec2(20.0, 20.0);
+    r.time += 1.0;
+    r.drag(inside, inside + vec2(200.0, 100.0));
+    let b = r.anns()[0].clone();
+    assert_eq!(r.anns().len(), 1);
+    assert!(near(b.a, a.a + vec2(200.0, 100.0)), "{a:?} {b:?}");
+    // Font and size change the selected text, and the picture that comes out.
+    let before = r.app.current().0.export();
+    let last = crate::theme::faces().len() - 1;
+    r.app.restyle_text(last, 90.0);
+    let c = r.anns()[0].clone();
+    assert_eq!((c.face, c.size, c.text.as_str()), (last, 90.0, "Movable"));
+    assert!(before != r.app.current().0.export());
+    // A click opens it for changes.
+    r.drag(inside + vec2(200.0, 100.0), inside + vec2(200.0, 100.0));
+    r.step(vec![Event::Text("!".into())]);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(r.anns()[0].text.len(), 8);
+    assert_eq!(r.anns()[0].face, last);
+}
+
+#[test]
+fn highlights_by_dimming_the_rest() {
+    let base = RgbaImage::from_pixel(100, 60, Rgba([200, 200, 200, 255]));
+    let full = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 60.0));
+    let lit = |x0: f32, x1: f32| {
+        let mut a = Ann::new(Kind::Highlight, pos2(x0, 10.0), Color32::YELLOW, 5.0);
+        a.b = pos2(x1, 50.0);
+        a.dim = true;
+        a
+    };
+    let mut over = Ann::new(Kind::Fill, pos2(80.0, 20.0), Color32::from_rgb(10, 200, 30), 5.0);
+    over.b = pos2(95.0, 40.0);
+    // Two that overlap, and a mark outside them.
+    let out = export(&base, &[over, lit(10.0, 40.0), lit(30.0, 60.0)], full);
+    let at = |x, y| out.get_pixel(x, y).0;
+    for x in [12, 35, 58] {
+        assert_eq!(at(x, 30), [200, 200, 200, 255], "bright at {x}");
+    }
+    let dark = at(5, 5);
+    assert!(dark[0] < 100 && dark[3] == 255);
+    for (x, y) in [(70, 30), (35, 5), (35, 55), (99, 59)] {
+        assert_eq!(at(x, y), dark, "evenly dark at {x},{y}");
+    }
+    assert_eq!(at(88, 30), [10, 200, 30, 255], "marks are not dimmed");
+}
+
+#[test]
+fn blurs_without_edges() {
+    // Fine stripes, and a red half that must bleed softly into the green one.
+    let base = RgbaImage::from_fn(200, 120, |x, y| {
+        let on = if (x / 2 + y / 2) % 2 == 0 { 255 } else { 0 };
+        if x < 100 { Rgba([on, 0, 0, 255]) } else { Rgba([0, on, 0, 255]) }
+    });
+    let mut a = Ann::new(Kind::Pixelate, pos2(20.0, 20.0), Color32::RED, 8.0);
+    a.b = pos2(180.0, 100.0);
+    a.blur = true;
+    let out = export(&base, &[a], Rect::from_min_size(Pos2::ZERO, vec2(200.0, 120.0)));
+    for (x, y) in [(10, 10), (190, 60), (100, 110), (19, 19), (180, 100)] {
+        assert_eq!(out.get_pixel(x, y), base.get_pixel(x, y), "untouched outside, {x},{y}");
+    }
+    for y in 20..100 {
+        for x in 21..180 {
+            let (p, q) = (out.get_pixel(x - 1, y).0, out.get_pixel(x, y).0);
+            assert!((0..3).all(|c| p[c].abs_diff(q[c]) <= 12), "a hard edge at {x},{y}: {p:?} {q:?}");
+        }
+    }
+    let (l, r) = (out.get_pixel(30, 60).0, out.get_pixel(170, 60).0);
+    assert!(l[0] > 90 && l[1] < 10 && r[1] > 90 && r[0] < 10, "{l:?} {r:?}");
+}

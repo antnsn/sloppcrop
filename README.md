@@ -13,7 +13,7 @@ An AI wrote this. The human said "make it, make no mistakes", then "make it fast
 It takes screenshots. Then:
 
 - **It crops them.** It's in the name. We had to.
-- **It edits them.** Arrows, boxes, text, numbers, a highlighter, and a pen for the squiggle that explains everything.
+- **It edits them.** Arrows, boxes, numbers, blur, a spotlight, text in Comic Sans if you must, and a pen for the squiggle that explains everything.
 - **It copies them,** all by itself, the moment you take them. Paste away into a chat nobody reads.
 - **It saves them,** so you can never find them again.
 
@@ -27,7 +27,7 @@ No account, no cloud, no subscription, no "assistant" that wants to summarize yo
 
 **Is it any good?** It has tests, and they pass. The AI wrote those too.
 
-**Can I hide a password with the pixelate tool?** Use the filled box. Pixels can sometimes be un-pixelated. Slop is forever.
+**Can I hide a password with blocks or blur?** Use the filled box. Blocks and blur can sometimes be undone. Slop is forever.
 
 **Why does the slime look tired?** It has read the code.
 

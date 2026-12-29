@@ -27,6 +27,50 @@ pub const SWATCHES: [(Color32, &str); 8] = [
     (Color32::from_rgb(255, 255, 255), "White"),
 ];
 
+/// Lettering for text on pictures: the name shown, and where it may be found. Only what is there is offered.
+const FACES: [(&str, &[&str]); 12] = [
+    ("Bold", &["segoeuib.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"]),
+    ("Arial", &["arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"]),
+    ("Georgia", &["georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"]),
+    ("Times New Roman", &["times.ttf", "/System/Library/Fonts/Supplemental/Times New Roman.ttf"]),
+    ("Comic Sans", &["comic.ttf", "/System/Library/Fonts/Supplemental/Comic Sans MS.ttf"]),
+    ("Impact", &["impact.ttf", "/System/Library/Fonts/Supplemental/Impact.ttf"]),
+    ("Segoe Print", &["segoepr.ttf"]),
+    ("Ink Free", &["Inkfree.ttf"]),
+    ("Consolas", &["consola.ttf"]),
+    ("Courier New", &["cour.ttf", "/System/Library/Fonts/Supplemental/Courier New.ttf"]),
+    ("Serif", &["/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/TTF/DejaVuSerif.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"]),
+    ("Typewriter", &["/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf"]),
+];
+
+/// The ones this computer has, read once.
+fn found() -> &'static [(&'static str, Arc<FontData>)] {
+    static FOUND: OnceLock<Vec<(&str, Arc<FontData>)>> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let windows = std::env::var("WINDIR").map(|d| format!("{d}\\Fonts\\"));
+        let read = |file: &&str| match (file.starts_with('/'), &windows) {
+            (true, Err(_)) => std::fs::read(file).ok(),
+            (false, Ok(dir)) => std::fs::read(format!("{dir}{file}")).ok(),
+            _ => None,
+        };
+        // Kept for good, so every export can use them without another copy.
+        let load = |files: &[&str]| files.iter().find_map(read).map(|b| Arc::new(FontData::from_static(b.leak())));
+        FACES.iter().filter_map(|(name, files)| Some((*name, load(files)?))).collect()
+    })
+}
+
+/// Names of the fonts to choose from; the number of one is what a text mark keeps.
+pub fn faces() -> Vec<&'static str> {
+    std::iter::once("Standard").chain(found().iter().map(|f| f.0)).collect()
+}
+
+pub fn family(face: usize) -> FontFamily {
+    match face.checked_sub(1).and_then(|i| found().get(i)) {
+        Some((name, _)) => FontFamily::Name((*name).into()),
+        None => FontFamily::Proportional,
+    }
+}
+
 pub fn fonts() -> FontDefinitions {
     static FONT: OnceLock<Option<Arc<FontData>>> = OnceLock::new();
     let mut defs = FontDefinitions::default();
@@ -37,6 +81,13 @@ pub fn fonts() -> FontDefinitions {
     if let Some(font) = font {
         defs.font_data.insert("ui".into(), font.clone());
         defs.families.entry(FontFamily::Proportional).or_default().insert(0, "ui".into());
+    }
+    // Letters a font lacks come from the standard ones.
+    let standard = defs.families[&FontFamily::Proportional].clone();
+    for (name, data) in found() {
+        defs.font_data.insert((*name).into(), data.clone());
+        let all = std::iter::once((*name).to_owned()).chain(standard.iter().cloned()).collect();
+        defs.families.insert(FontFamily::Name((*name).into()), all);
     }
     defs
 }
