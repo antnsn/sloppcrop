@@ -9,9 +9,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, name: windows, file: target/release/quick-capture.exe }
-          - { os: macos-latest, name: mac, file: dist/quick-capture-mac.zip }
-          - { os: ubuntu-latest, name: linux, file: dist/quick-capture-linux.tar.gz }
+          - { os: windows-latest, name: windows, file: target/release/sloppcrop.exe }
+          - { os: macos-latest, name: mac, file: dist/sloppcrop-mac.zip }
+          - { os: ubuntu-latest, name: linux, file: dist/sloppcrop-linux.tar.gz }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,5 +22,5 @@ jobs:
         run: sh packaging/${{ matrix.name }}.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: quick-capture-${{ matrix.name }}
+          name: sloppcrop-${{ matrix.name }}
           path: ${{ matrix.file }}

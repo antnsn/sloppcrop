@@ -176,10 +176,10 @@ impl Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "quick-capture".into()
+        "sloppcrop".into()
     }
     fn title(&self) -> String {
-        "Quick Capture".into()
+        "SloppCrop".into()
     }
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         [24, 48]
@@ -203,7 +203,7 @@ impl ksni::Tray for Tray {
             item("Capture window", || Msg::Shortcut(Mode::Window)),
             item("Capture full screen", || Msg::Shortcut(Mode::Full)),
             ksni::MenuItem::Separator,
-            item("Open Quick Capture", || Msg::Show),
+            item("Open SloppCrop", || Msg::Show),
             item("Preferences…", || Msg::Preferences),
             ksni::MenuItem::Separator,
             item("Quit", || Msg::Quit),

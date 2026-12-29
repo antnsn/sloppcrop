@@ -394,7 +394,7 @@ mod imp {
 
     pub const USER: HKEY = HKEY_CURRENT_USER;
     const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    const RUN_NAME: &str = "Quick Capture";
+    const RUN_NAME: &str = "SloppCrop";
 
     /// What Windows runs at sign-in: this program, minimized.
     fn run_command() -> Option<String> {

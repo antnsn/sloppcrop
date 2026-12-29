@@ -213,7 +213,7 @@ fn export_paints_exact_colours() {
 
 #[test]
 fn saves_png_and_jpeg() {
-    let dir = std::env::temp_dir().join(format!("quick-capture-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sloppcrop-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let img = crate::demo::picture();
     for (name, saved) in [("a.png", "a.png"), ("b.jpg", "b.jpg"), ("c", "c.png"), ("d v1.2", "d v1.2.png")] {
@@ -240,7 +240,7 @@ fn copies_the_picture() {
     assert!(back.bytes.as_ref() == img.as_raw().as_slice());
 }
 
-/// Run by hand after changing the icon: `cargo test write_icon -- --ignored`.
+/// Run by hand after changing `packaging/icon-256.png`: `cargo test write_icon -- --ignored`.
 #[test]
 #[ignore]
 fn write_icon() {
@@ -249,7 +249,6 @@ fn write_icon() {
         .iter()
         .map(|s| IcoFrame::as_png(crate::demo::draw_icon(*s).as_raw(), *s, *s, image::ExtendedColorType::Rgba8).unwrap())
         .collect();
-    crate::demo::draw_icon(1024).save("packaging/icon.png").unwrap();
     IcoEncoder::new(std::fs::File::create("icon.ico").unwrap()).encode_images(&frames).unwrap();
 }
 
@@ -259,7 +258,7 @@ fn write_icon() {
 fn starts_with_windows_when_asked() {
     use crate::win::{set_start_with_windows, starts_with_windows};
     use windows_sys::Win32::System::Registry::{KEY_ALL_ACCESS, RegCloseKey, RegLoadAppKeyW};
-    let dir = std::env::temp_dir().join(format!("quick-capture-store-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sloppcrop-store-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file: Vec<u16> = dir.join("store").to_string_lossy().encode_utf16().chain([0]).collect();
     let mut root = std::ptr::null_mut();
@@ -297,7 +296,7 @@ fn chooses_shortcuts() {
 #[test]
 fn keeps_preferences() {
     use crate::settings::{Hotkey, Settings};
-    let dir = std::env::temp_dir().join(format!("quick-capture-prefs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sloppcrop-prefs-{}", std::process::id()));
     let file = dir.join("in").join("settings.txt");
     assert_eq!(Settings::load(&file), Settings::default());
     let mut s = Settings { close_to_tray: true, ask_where: false, jpeg: true, folder: dir.join("Bilder æøå = 1"), ..Default::default() };
@@ -317,7 +316,7 @@ fn keeps_preferences() {
 #[test]
 fn starts_at_sign_in_when_asked() {
     use crate::win::{set_start_with_windows, starts_with_windows};
-    let dir = std::env::temp_dir().join(format!("quick-capture-home-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sloppcrop-home-{}", std::process::id()));
     let root = Some(dir.as_path());
     assert!(!starts_with_windows(root));
     assert!(set_start_with_windows(root, true) && starts_with_windows(root));

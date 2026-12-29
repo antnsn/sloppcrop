@@ -17,7 +17,7 @@ const SET_KEYS: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
 const SHOW: u32 = WM_APP + 3;
 const NOTE: u32 = WM_APP + 4;
-const CLASS: &str = "QuickCaptureBackground";
+const CLASS: &str = "SloppCropBackground";
 
 struct Shared {
     hwnd: AtomicIsize,
@@ -91,7 +91,7 @@ impl Background {
 pub fn already_running(what: &str) -> bool {
     unsafe {
         // Held until this program ends.
-        CreateMutexW(std::ptr::null(), 0, wide("Local\\QuickCaptureRunning").as_ptr());
+        CreateMutexW(std::ptr::null(), 0, wide("Local\\SloppCropRunning").as_ptr());
         if GetLastError() != ERROR_ALREADY_EXISTS {
             return false;
         }
@@ -148,7 +148,7 @@ fn tray_data(h: HWND) -> NOTIFYICONDATAW {
         let side = GetSystemMetrics(SM_CXSMICON);
         // Number 1 is the icon the build puts in the program file.
         d.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, side, side, LR_SHARED) as HICON;
-        put(&mut d.szTip, "Quick Capture");
+        put(&mut d.szTip, "SloppCrop");
         d
     }
 }
@@ -186,7 +186,7 @@ unsafe fn tray_menu(h: HWND, s: &Shared) {
             }
         }
         add(0, "");
-        add(10, "Open Quick Capture");
+        add(10, "Open SloppCrop");
         add(11, "Preferences…");
         add(0, "");
         add(12, "Quit");
@@ -221,7 +221,7 @@ unsafe extern "system" fn on_message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
             NOTE => {
                 let mut d = tray_data(h);
                 d.uFlags |= NIF_INFO;
-                put(&mut d.szInfoTitle, "Quick Capture is still running");
+                put(&mut d.szInfoTitle, "SloppCrop is still running");
                 put(&mut d.szInfo, "Click this icon to open it. Right-click for the menu.");
                 Shell_NotifyIconW(NIM_MODIFY, &d);
             }

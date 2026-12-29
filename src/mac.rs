@@ -71,7 +71,7 @@ pub fn monitor_at_cursor() -> Monitor {
 }
 
 pub fn grab(r: PxRect) -> Result<RgbaImage, String> {
-    let help = "Allow Quick Capture under System Settings, Privacy & Security, Screen Recording";
+    let help = "Allow SloppCrop under System Settings, Privacy & Security, Screen Recording";
     let all = xcap::Monitor::all().map_err(|_| help.to_owned())?;
     let m = all.iter().find(|m| pixels(m) == Some(r)).ok_or("There is no screen to capture")?;
     let img = m.capture_image().map_err(|_| help.to_owned())?;
@@ -204,7 +204,7 @@ impl Background {
 }
 
 fn tray(ctx: egui::Context, tx: Sender<Msg>) -> Option<TrayIcon> {
-    let names = ["Capture area", "Capture window", "Capture full screen", "Open Quick Capture", "Preferences…", "Quit"];
+    let names = ["Capture area", "Capture window", "Capture full screen", "Open SloppCrop", "Preferences…", "Quit"];
     let items = names.map(|n| MenuItem::new(n, true, None));
     let ids = items.each_ref().map(|i| i.id().clone());
     let menu = Menu::new();
@@ -226,7 +226,7 @@ fn tray(ctx: egui::Context, tx: Sender<Msg>) -> Option<TrayIcon> {
         ctx.request_repaint();
     }));
     let icon = Icon::from_rgba(crate::demo::draw_icon(44).into_raw(), 44, 44).ok()?;
-    TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(icon).with_tooltip("Quick Capture").build().ok()
+    TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(icon).with_tooltip("SloppCrop").build().ok()
 }
 
 fn hot_key(k: Hotkey) -> Option<HotKey> {

@@ -3136,28 +3136,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
-name = "quick-capture"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "ashpd",
- "eframe",
- "global-hotkey",
- "image",
- "ksni",
- "objc2-app-kit 0.2.2",
- "objc2-foundation 0.2.2",
- "pollster",
- "rfd",
- "tray-icon",
- "windows-sys 0.59.0",
- "winit",
- "winresource",
- "x11rb",
- "xcap",
-]
-
-[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3512,6 +3490,28 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "sloppcrop"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "ashpd",
+ "eframe",
+ "global-hotkey",
+ "image",
+ "ksni",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
+ "pollster",
+ "rfd",
+ "tray-icon",
+ "windows-sys 0.59.0",
+ "winit",
+ "winresource",
+ "x11rb",
+ "xcap",
+]
 
 [[package]]
 name = "slotmap"

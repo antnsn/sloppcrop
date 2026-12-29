@@ -154,7 +154,14 @@ impl Settings {
         } else {
             std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(home()?.join(".config")))?
         };
-        Some(dir.join("Quick Capture").join("settings.txt"))
+        let file = dir.join("SloppCrop").join("settings.txt");
+        // The app was called Quick Capture before; bring the person's choices along.
+        let old = dir.join("Quick Capture").join("settings.txt");
+        if !file.exists() && old.exists() {
+            let _ = std::fs::create_dir_all(file.parent()?);
+            let _ = std::fs::copy(old, &file);
+        }
+        Some(file)
     }
 
     /// Anything missing or unreadable keeps its default.

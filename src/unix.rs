@@ -12,7 +12,7 @@ use crate::win::PxRect;
 
 fn socket() -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    dir.join("quick-capture.sock")
+    dir.join("sloppcrop.sock")
 }
 
 /// Whether the app is already running; if so it is told what to do (`show`, `area`, `window`, `full`).
@@ -58,9 +58,9 @@ fn home() -> PathBuf {
 fn sign_in_file(root: Option<&Path>) -> PathBuf {
     let root = root.map(Path::to_path_buf).unwrap_or_else(home);
     if cfg!(target_os = "macos") {
-        root.join("Library/LaunchAgents/local.quick-capture.plist")
+        root.join("Library/LaunchAgents/local.sloppcrop.plist")
     } else {
-        root.join(".config/autostart/quick-capture.desktop")
+        root.join(".config/autostart/sloppcrop.desktop")
     }
 }
 
@@ -70,11 +70,11 @@ fn sign_in_text() -> Option<String> {
     Some(if cfg!(target_os = "macos") {
         let exe = exe.replace('&', "&amp;").replace('<', "&lt;");
         format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>local.quick-capture</string>\n<key>ProgramArguments</key><array><string>{exe}</string><string>--minimized</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>local.sloppcrop</string>\n<key>ProgramArguments</key><array><string>{exe}</string><string>--minimized</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
         )
     } else {
         let exe = exe.replace('\\', "\\\\").replace('"', "\\\"");
-        format!("[Desktop Entry]\nType=Application\nName=Quick Capture\nExec=\"{exe}\" --minimized\nTerminal=false\n")
+        format!("[Desktop Entry]\nType=Application\nName=SloppCrop\nExec=\"{exe}\" --minimized\nTerminal=false\n")
     })
 }
 

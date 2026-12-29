@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 
 use prefs::Tab;
 
-pub const TITLE: &str = "Quick Capture";
-const OVERLAY: &str = "Quick Capture – select";
-const CARD: &str = "Quick Capture – preview";
+pub const TITLE: &str = "SloppCrop";
+const OVERLAY: &str = "SloppCrop – select";
+const CARD: &str = "SloppCrop – preview";
 /// Older pictures are let go beyond this many.
 const KEEP: usize = 12;
 const CARD_SIZE: egui::Vec2 = vec2(264.0, 212.0);

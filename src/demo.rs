@@ -2,51 +2,17 @@
 
 use crate::annot::{Ann, Kind, paint_onto};
 use crate::theme::ACCENT;
-use eframe::egui::{Color32, FontId, IconData, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use eframe::egui::{Color32, FontId, IconData, Pos2, Rect, pos2, vec2};
 use image::{Rgba, RgbaImage};
 
 pub fn app_icon() -> IconData {
     IconData { width: 256, height: 256, rgba: draw_icon(256).into_raw() }
 }
 
-/// Capture corners around a mark-up arrow, drawn afresh for each size so small ones stay crisp.
+/// The app icon at the size asked for.
 pub fn draw_icon(side: u32) -> RgbaImage {
-    let k = side as f32 / 64.0;
-    let at = |x: f32, y: f32| pos2(x * k, y * k);
-    let mut img = RgbaImage::from_pixel(side, side, Rgba([0, 0, 0, 0]));
-    paint_onto(&mut img, |p| {
-        p.rect_filled(Rect::from_min_max(at(1.0, 1.0), at(63.0, 63.0)), (15.0 * k) as u8, Color32::WHITE);
-    });
-    // Light blue at the top to deep blue at the bottom.
-    for (_, y, px) in img.enumerate_pixels_mut() {
-        let t = y as f32 / side as f32;
-        for (c, (top, end)) in [(84.0, 28.0), (156.0, 72.0), (255.0, 214.0)].into_iter().enumerate() {
-            px.0[c] = (px.0[c] as f32 / 255.0 * (top + (end - top) * t)) as u8;
-        }
-    }
-    // Few pixels need bolder strokes.
-    let w = if side <= 24 { 6.5 } else { 5.0 };
-    paint_onto(&mut img, |p| {
-        let line = |pts: &[(f32, f32)], w: f32, c: Color32| {
-            let pts: Vec<Pos2> = pts.iter().map(|q| at(q.0, q.1)).collect();
-            for q in &pts {
-                p.circle_filled(*q, w * k / 2.0, c);
-            }
-            p.add(Shape::line(pts, Stroke::new(w * k, c)));
-        };
-        for (x, y, dx, dy) in [(13.0, 13.0, 1.0, 1.0), (51.0, 13.0, -1.0, 1.0), (51.0, 51.0, -1.0, -1.0), (13.0, 51.0, 1.0, -1.0)] {
-            line(&[(x + dx * 9.0, y), (x, y), (x, y + dy * 9.0)], w, Color32::WHITE);
-        }
-        let yellow = Color32::from_rgb(255, 214, 51);
-        line(&[(24.0, 40.0), (36.0, 28.0)], w + 1.0, yellow);
-        p.add(Shape::convex_polygon(vec![at(43.0, 21.0), at(41.0, 37.0), at(27.0, 23.0)], yellow, Stroke::new(1.5 * k, yellow)));
-    });
-    // Icon files want plain colours beside the see-through edge, not darkened ones.
-    for px in img.pixels_mut().filter(|p| p.0[3] > 0) {
-        let a = px.0[3] as f32 / 255.0;
-        (0..3).for_each(|c| px.0[c] = (px.0[c] as f32 / a).min(255.0) as u8);
-    }
-    img
+    let icon = image::load_from_memory(include_bytes!("../packaging/icon-256.png")).expect("the icon is built in").to_rgba8();
+    image::imageops::resize(&icon, side, side, image::imageops::FilterType::Lanczos3)
 }
 
 pub fn picture() -> RgbaImage {

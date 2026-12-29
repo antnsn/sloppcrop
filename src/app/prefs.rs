@@ -153,7 +153,7 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new("Open the keyboard settings, add a custom shortcut for each of these commands and pick the keys there:").color(MUTED));
             ui.add_space(8.0);
-            let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_else(|_| "quick-capture".into());
+            let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_else(|_| "sloppcrop".into());
             for what in ["area", "window", "full"] {
                 let line = format!("\"{exe}\" --capture {what}");
                 ui.horizontal(|ui| {
