@@ -64,11 +64,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { path: files, merge-multiple: true }
-      - run: |
+      - shell: bash
+        run: |
           cd files
           sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "SloppCrop $GITHUB_REF_NAME" --generate-notes
+          notes=(--generate-notes)
+          file="../notes/${GITHUB_REF_NAME#v}.md"
+          if [ -f "$file" ]; then notes=(--notes-file "$file"); fi
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "SloppCrop $GITHUB_REF_NAME" "${notes[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
