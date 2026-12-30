@@ -162,8 +162,8 @@ fn tray_data(h: HWND) -> NOTIFYICONDATAW {
         d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         d.uCallbackMessage = TRAY;
         let side = GetSystemMetrics(SM_CXSMICON);
-        // Number 1 is the icon the build puts in the program file.
-        d.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, side, side, LR_SHARED) as HICON;
+        // Number 2 is tray.ico, which the build puts in the program file.
+        d.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), 2 as _, IMAGE_ICON, side, side, LR_SHARED) as HICON;
         put(&mut d.szTip, "SloppCrop");
         d
     }

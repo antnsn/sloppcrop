@@ -11,7 +11,17 @@ pub fn app_icon() -> IconData {
 
 /// The app icon at the size asked for.
 pub fn draw_icon(side: u32) -> RgbaImage {
-    let icon = image::load_from_memory(include_bytes!("../packaging/icon-256.png")).expect("the icon is built in").to_rgba8();
+    sized(include_bytes!("../packaging/icon-256.png"), side)
+}
+
+/// The simpler one for the tray and the Mac's menu bar, where there is room for a face and little else.
+#[cfg_attr(all(windows, not(test)), allow(dead_code))] // There it comes from tray.ico.
+pub fn draw_tray_icon(side: u32) -> RgbaImage {
+    sized(include_bytes!("../packaging/tray-256.png"), side)
+}
+
+fn sized(png: &[u8], side: u32) -> RgbaImage {
+    let icon = image::load_from_memory(png).expect("the icon is built in").to_rgba8();
     image::imageops::resize(&icon, side, side, image::imageops::FilterType::Lanczos3)
 }
 

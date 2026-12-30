@@ -264,7 +264,7 @@ fn tray(ctx: egui::Context, tx: Sender<Msg>) -> Option<TrayIcon> {
         let _ = tx.send(msg);
         ctx.request_repaint();
     }));
-    let icon = Icon::from_rgba(crate::demo::draw_icon(44).into_raw(), 44, 44).ok()?;
+    let icon = Icon::from_rgba(crate::demo::draw_tray_icon(44).into_raw(), 44, 44).ok()?;
     TrayIconBuilder::new().with_menu(Box::new(menu)).with_icon(icon).with_tooltip("SloppCrop").build().ok()
 }
 

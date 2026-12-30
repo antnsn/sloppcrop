@@ -250,16 +250,20 @@ fn copies_the_picture() {
     assert_eq!((back.width, back.height), (30, 20));
 }
 
-/// Run by hand after changing `packaging/icon-256.png`: `cargo test write_icon -- --ignored`.
+/// Run by hand after changing `packaging/icon-256.png` or `packaging/tray-256.png`: `cargo test write_icon -- --ignored`.
 #[test]
 #[ignore]
 fn write_icon() {
     use image::codecs::ico::{IcoEncoder, IcoFrame};
-    let frames: Vec<IcoFrame> = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-        .iter()
-        .map(|s| IcoFrame::as_png(crate::demo::draw_icon(*s).as_raw(), *s, *s, image::ExtendedColorType::Rgba8).unwrap())
-        .collect();
-    IcoEncoder::new(std::fs::File::create("icon.ico").unwrap()).encode_images(&frames).unwrap();
+    let write = |file: &str, sides: &[u32], draw: fn(u32) -> RgbaImage| {
+        let frames: Vec<IcoFrame> = sides
+            .iter()
+            .map(|s| IcoFrame::as_png(draw(*s).as_raw(), *s, *s, image::ExtendedColorType::Rgba8).unwrap())
+            .collect();
+        IcoEncoder::new(std::fs::File::create(file).unwrap()).encode_images(&frames).unwrap();
+    };
+    write("icon.ico", &[16, 20, 24, 32, 40, 48, 64, 128, 256], crate::demo::draw_icon);
+    write("tray.ico", &[16, 20, 24, 28, 32, 40, 48, 64], crate::demo::draw_tray_icon);
 }
 
 /// In a settings store of its own, so the person's Windows settings stay as they are.

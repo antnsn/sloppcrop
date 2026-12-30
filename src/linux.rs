@@ -195,7 +195,7 @@ impl ksni::Tray for Tray {
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         [24, 48]
             .map(|side| {
-                let mut data = crate::demo::draw_icon(side).into_raw();
+                let mut data = crate::demo::draw_tray_icon(side).into_raw();
                 data.chunks_exact_mut(4).for_each(|p| p.rotate_right(1)); // Alpha comes first here.
                 ksni::Icon { width: side as i32, height: side as i32, data }
             })
