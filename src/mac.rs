@@ -39,6 +39,40 @@ pub fn own_shortcuts() -> bool {
     true
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+/// Whether we may see the screen. Without it a capture doesn't fail: it shows the wallpaper and nothing else.
+pub fn may_capture() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+/// Makes macOS ask, and puts us on its list.
+pub fn ask_to_capture() {
+    // The app isn't signed with a developer account, so a yes given to an older version doesn't count
+    // for this one, yet still looks switched on in the list and keeps macOS from asking. Only our own is cleared.
+    let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", "ScreenCapture", "local.sloppcrop"]).output();
+    unsafe { CGRequestScreenCaptureAccess() };
+}
+
+pub fn open_capture_settings() {
+    let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+    let _ = std::process::Command::new("/usr/bin/open").arg(page).spawn();
+}
+
+/// Starts the app again once this copy has closed.
+pub fn start_again() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
+    let Some(bundle) = bundle else { return };
+    // Waits for this one to be gone, or `open` would only bring it to the front.
+    let script = r#"n=0; while kill -0 "$1" 2>/dev/null && [ $n -lt 50 ]; do sleep 0.2; n=$((n+1)); done; /usr/bin/open "$2""#;
+    let _ = std::process::Command::new("/bin/sh").args(["-c", script, "sh", &std::process::id().to_string()]).arg(bundle).spawn();
+}
+
 pub fn system_window_picker() -> Option<Result<RgbaImage, String>> {
     None
 }

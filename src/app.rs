@@ -1,5 +1,6 @@
 //! The windows and what happens between them: start, capture, preview, mark up, copy and save.
 
+mod access;
 mod menus;
 mod prefs;
 
@@ -115,6 +116,7 @@ pub struct App {
     toast: Option<(String, Instant)>,
     saving: bool,
     confirm_close: bool,
+    access: access::Access,
     closing: bool,
     autostart: bool,
     tx: Sender<Msg>,
@@ -181,6 +183,7 @@ impl App {
             toast: None,
             saving: false,
             confirm_close: false,
+            access: access::Access::Quiet,
             closing: false,
             autostart: win::starts_with_windows(win::USER),
             tx,
@@ -198,6 +201,8 @@ impl App {
         };
         app.editor.style = app.settings.style.clone();
         app.start_demo(ctx);
+        // Right away, and not first when a screenshot is needed.
+        app.may_capture();
         app
     }
 
@@ -222,6 +227,8 @@ impl App {
             }
             "live" => {}
             "help" => self.help = true,
+            "access" => self.access = access::Access::Explain,
+            "asked" => self.access = access::Access::Asked,
             "preferences" => self.prefs = Some(Tab::General),
             "saving" => self.prefs = Some(Tab::Saving),
             "shortcuts" => {
@@ -268,6 +275,12 @@ impl App {
 
     fn begin(&mut self, mode: Mode, from_shortcut: bool) {
         if !matches!(self.phase, Phase::Idle) {
+            return;
+        }
+        if !self.may_capture() {
+            self.close_prefs();
+            self.help = false;
+            self.show();
             return;
         }
         if let Some(e) = self.entries.get_mut(self.current) {
@@ -876,7 +889,7 @@ impl App {
         let doc = &self.entries[self.current].doc;
         let copied = self.copied == Some(id) && doc.offered == doc.version;
         let typing = ctx.wants_keyboard_input();
-        let busy = self.prefs.is_some() || self.help || self.confirm_close;
+        let busy = self.prefs.is_some() || self.help || self.confirm_close || self.access != access::Access::Quiet;
         ctx.input_mut(|i| {
             if !typing && !busy {
                 copy = i.events.iter().any(|e| matches!(e, Event::Copy));
@@ -1112,6 +1125,7 @@ impl App {
             }
             self.prefs_window(ctx);
             self.help_window(ctx);
+            self.access_window(ctx);
             self.show_cards(ctx);
             self.show_toast(ctx);
             self.closing(ctx);

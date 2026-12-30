@@ -280,6 +280,14 @@ mod imp {
         true
     }
 
+    /// Only Macs ask the person first.
+    pub fn may_capture() -> bool {
+        true
+    }
+    pub fn ask_to_capture() {}
+    pub fn open_capture_settings() {}
+    pub fn start_again() {}
+
     pub fn system_window_picker() -> Option<Result<RgbaImage, String>> {
         None
     }

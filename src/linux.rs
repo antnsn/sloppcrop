@@ -59,6 +59,14 @@ pub fn own_shortcuts() -> bool {
     !wayland()
 }
 
+/// Only Macs ask the person first.
+pub fn may_capture() -> bool {
+    true
+}
+pub fn ask_to_capture() {}
+pub fn open_capture_settings() {}
+pub fn start_again() {}
+
 /// The desktop's own window picker, where there is no other way to find windows.
 pub fn system_window_picker() -> Option<Result<RgbaImage, String>> {
     wayland().then(|| ask_desktop(true))

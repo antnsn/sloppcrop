@@ -42,7 +42,7 @@ Get the file for your computer from the project's **Releases** page.
 | | File | |
 |---|---|---|
 | Windows 10 and 11 | `…-windows-setup.exe` | Needs no administrator password. Not signed, so Windows may warn: **More info → Run anyway**. |
-| Mac, macOS 11 and later | `…-mac.dmg` | Drag SloppCrop to Applications. Not notarized, so macOS blocks the first start: allow it under **System Settings → Privacy & Security**. Allow **Screen Recording** there too. |
+| Mac, macOS 11 and later | `…-mac.dmg` | Drag SloppCrop to Applications. Not notarized, so macOS blocks the first start: allow it under **System Settings → Privacy & Security**. SloppCrop then asks for **Screen Recording**, and asks again after an update. |
 | Debian, Ubuntu | `…-linux-amd64.deb` | `sudo apt install ./SloppCrop-….deb` |
 | Other Linux | `…-linux-x86_64.tar.gz` | Unpack and run `./install.sh`. |
 
