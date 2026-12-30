@@ -139,7 +139,8 @@ impl Default for Settings {
         Self {
             keys: default_keys(),
             minimize_to_tray: true,
-            close_to_tray: false,
+            // Closed, it would take the shortcuts with it. Not on a Mac, where nothing tells yet where the app went.
+            close_to_tray: !cfg!(target_os = "macos"),
             open_editor: false,
             copy_at_once: true,
             ask_where: true,
