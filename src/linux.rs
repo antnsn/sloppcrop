@@ -17,6 +17,9 @@ use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
+/// How far the picker reaches below the display, in pixels.
+pub const PICKER_EXTRA: i32 = 0;
+
 /// X has no way to leave a window out of a picture, so ours is hidden first.
 /// Our windows are always taken away first here, see `HIDE_FIRST`.
 pub fn on_screen() -> bool {

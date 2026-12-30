@@ -1,7 +1,7 @@
 //! The full-screen step where the person picks an area or a window on a frozen picture of the screen.
 
 use crate::theme::{ACCENT, pill};
-use crate::win::{Mode, Monitor, PxRect, WinInfo};
+use crate::win::{Mode, Monitor, PICKER_EXTRA, PxRect, WinInfo};
 use eframe::egui::{
     self, Color32, CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2,
 };
@@ -35,7 +35,10 @@ impl Overlay {
     }
 
     pub fn ui(&mut self, ctx: &egui::Context) -> Option<Pick> {
-        let screen = ctx.screen_rect();
+        let mut screen = ctx.screen_rect();
+        if self.demo_pos.is_none() {
+            screen.max.y -= PICKER_EXTRA as f32 / ctx.pixels_per_point();
+        }
         // Picture pixels per screen point.
         let k = self.size() / screen.size();
         let p = Painter::new(ctx.clone(), egui::LayerId::background(), screen);

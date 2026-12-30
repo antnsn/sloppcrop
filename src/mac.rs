@@ -33,6 +33,9 @@ pub fn prepare_picker(_: &str, _: PxRect) -> bool {
 
 pub fn put_away_picker(_: &str) {}
 
+/// How far the picker reaches below the display, in pixels.
+pub const PICKER_EXTRA: i32 = 0;
+
 pub const HIDE_FIRST: bool = false;
 
 pub fn own_shortcuts() -> bool {

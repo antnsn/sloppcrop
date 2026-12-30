@@ -212,6 +212,11 @@ mod imp {
         })
     }
 
+    /// The picker reaches this many pixels below the display. A window that covers a display exactly
+    /// is taken for a full-screen game by the graphics driver, and the screen can go black for a
+    /// moment while it changes over.
+    pub const PICKER_EXTRA: i32 = 1;
+
     /// The picker is created hidden, so it can't be looked up among the visible windows.
     fn picker(name: &str) -> Option<HWND> {
         let mut v: Vec<HWND> = vec![];
@@ -223,6 +228,7 @@ mod imp {
     /// empty, and fade it in, before there is anything drawn in it. True once it has the right size.
     pub fn cover(_: &egui::Context, name: &str, to: PxRect, quiet: bool) -> bool {
         let Some(h) = picker(name) else { return false };
+        let to = PxRect { h: to.h + PICKER_EXTRA, ..to };
         unsafe {
             let mut r: RECT = std::mem::zeroed();
             GetWindowRect(h, &mut r);
@@ -254,6 +260,7 @@ mod imp {
     /// Gets the hidden picker ready for the next capture. True once it is.
     pub fn prepare_picker(name: &str, to: PxRect) -> bool {
         let Some(h) = picker(name) else { return false };
+        let to = PxRect { h: to.h + PICKER_EXTRA, ..to };
         unsafe {
             let on = 1i32;
             DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED as u32, &on as *const _ as _, 4);
