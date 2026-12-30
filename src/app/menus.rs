@@ -16,6 +16,7 @@ enum Do {
     Undo,
     Redo,
     Delete,
+    Reopen,
     Fit,
     RealSize,
     Help,
@@ -47,6 +48,7 @@ impl App {
             Some(Do::Check) => crate::update::check_now(self.tx.clone(), ctx.clone()),
             Some(Do::Update) => self.update(ctx),
             Some(Do::Quit) => self.quit(ctx),
+            Some(Do::Reopen) => self.reopen(),
             Some(other) => {
                 let Some(e) = self.entries.get_mut(self.current) else { return };
                 let id = e.id;
@@ -116,6 +118,10 @@ impl App {
             if item(ui, open && self.editor.has_selection(), "Delete mark", "Del") {
                 act = Some(Do::Delete);
             }
+            ui.separator();
+            if item(ui, self.closed.is_some(), "Bring back closed picture", "Ctrl+Shift+T") {
+                act = Some(Do::Reopen);
+            }
         });
         ui.menu_button("Capture", |ui| {
             wide(ui);
@@ -177,6 +183,7 @@ impl App {
                 ("Capture the full screen", global(2)),
                 ("Copy, save", theme::keys("Ctrl+C, Ctrl+S")),
                 ("Undo, redo", theme::keys("Ctrl+Z, Ctrl+Y")),
+                ("Bring back the closed picture", theme::keys("Ctrl+Shift+T")),
                 ("Straight lines, squares and circles", "Hold Shift".into()),
                 ("Zoom", theme::keys("Ctrl+mouse wheel")),
                 ("Move around when zoomed in", "Hold Space and drag".into()),

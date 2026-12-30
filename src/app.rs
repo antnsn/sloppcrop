@@ -83,6 +83,8 @@ struct Entry {
 pub struct App {
     entries: Vec<Entry>,
     current: usize,
+    /// The picture closed last and where it was, in case that was a slip.
+    closed: Option<(usize, Entry)>,
     next_id: u64,
     editor: Editor,
     phase: Phase,
@@ -156,6 +158,7 @@ impl App {
         let mut app = Self {
             entries: vec![],
             current: 0,
+            closed: None,
             next_id: 1,
             editor: Editor::default(),
             phase: Phase::Idle,
@@ -784,6 +787,31 @@ impl App {
         }
     }
 
+    /// Takes a picture out of the row. It can be brought back until the next one is closed.
+    fn close_picture(&mut self, id: u64) {
+        let Some(i) = self.entries.iter().position(|e| e.id == id) else { return };
+        if i == self.current {
+            self.editor.settle(&mut self.entries[i].doc);
+            self.editor.reset_view();
+        }
+        self.closed = Some((i, self.entries.remove(i)));
+        if i < self.current || self.current == self.entries.len() {
+            self.current = self.current.saturating_sub(1);
+        }
+        self.say(theme::keys("Closed. Ctrl+Shift+T brings it back"));
+    }
+
+    fn reopen(&mut self) {
+        let Some((i, e)) = self.closed.take() else { return };
+        if let Some(e) = self.entries.get_mut(self.current) {
+            self.editor.settle(&mut e.doc);
+        }
+        self.current = i.min(self.entries.len());
+        self.entries.insert(self.current, e);
+        self.editor.reset_view();
+        self.toast = None;
+    }
+
     fn welcome(&mut self, ctx: &egui::Context) {
         let (mut go, mut prefs) = (None, None);
         egui::CentralPanel::default().frame(Frame::NONE.fill(CANVAS)).show(ctx, |ui| {
@@ -895,10 +923,8 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.editor.zoom_controls(ui));
             });
         });
-        if self.entries.len() > 1 {
-            let bar = Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(12, 8));
-            egui::TopBottomPanel::bottom("recent").frame(bar).show(ctx, |ui| self.recent(ui));
-        }
+        let bar = Frame::NONE.fill(BAR).inner_margin(Margin::symmetric(12, 8));
+        let close = egui::TopBottomPanel::bottom("recent").frame(bar).show(ctx, |ui| self.recent(ui)).inner;
         egui::CentralPanel::default().frame(Frame::NONE.fill(CANVAS)).show(ctx, |ui| {
             let i = self.current;
             self.editor.canvas(ui, &mut self.entries[i].doc);
@@ -914,14 +940,17 @@ impl App {
                 self.save(ctx, id, self.settings.ask_where);
             }
         }
+        if let Some(id) = close {
+            self.close_picture(id);
+        }
         if let Some(m) = go {
             self.begin(m, false);
         }
     }
 
-    /// Pictures taken since the app was opened.
-    fn recent(&mut self, ui: &mut Ui) {
-        let mut open = None;
+    /// Pictures taken since the app was opened. Returns the one to close.
+    fn recent(&mut self, ui: &mut Ui) -> Option<u64> {
+        let (mut open, mut shut) = (None, None);
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -932,8 +961,21 @@ impl App {
                     let on = i == self.current;
                     let edge = if on { ACCENT } else if resp.hovered() { MUTED } else { EDGE };
                     ui.painter().rect_stroke(r, 6, Stroke::new(if on { 2.0 } else { 1.0 }, edge), StrokeKind::Inside);
-                    if resp.on_hover_text(&e.doc.name).clicked() {
+                    let resp = resp.on_hover_text(&e.doc.name);
+                    if resp.clicked() {
                         open = Some(e.id);
+                    }
+                    if resp.middle_clicked() {
+                        shut = Some(e.id);
+                    }
+                    if ui.rect_contains_pointer(r) {
+                        let x = Rect::from_center_size(r.right_top() + vec2(-14.0, 14.0), vec2(20.0, 20.0));
+                        let close = ui.interact(x, ui.id().with(("close", e.id)), Sense::click());
+                        ui.painter().circle_filled(x.center(), 10.0, if close.hovered() { EDGE } else { Color32::from_black_alpha(190) });
+                        theme::icon(ui.painter(), x.shrink(3.5), Icon::Close, Color32::WHITE);
+                        if close.on_hover_text("Close the picture").clicked() {
+                            shut = Some(e.id);
+                        }
                     }
                 }
             });
@@ -941,6 +983,7 @@ impl App {
         if let Some(id) = open {
             self.open(id);
         }
+        shut
     }
 
     fn show_toast(&mut self, ctx: &egui::Context) {
@@ -951,7 +994,7 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(300));
         let s = ctx.screen_rect();
-        let up = if self.entries.len() > 1 { 118.0 } else { 40.0 };
+        let up = if !self.entries.is_empty() { 118.0 } else { 40.0 };
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "toast".into()));
         theme::pill(&p, pos2(s.center().x, s.max.y - up), text, 14.0);
     }
@@ -1051,6 +1094,8 @@ impl App {
             if self.recording.is_none() && !self.confirm_close {
                 if hit(Key::Comma, Modifiers::COMMAND) {
                     self.open_prefs(Tab::General);
+                } else if self.closed.is_some() && hit(Key::T, Modifiers::COMMAND | Modifiers::SHIFT) {
+                    self.reopen();
                 } else if hit(Key::Q, Modifiers::COMMAND) {
                     self.quit(ctx);
                 } else if hit(Key::F1, Modifiers::NONE) {

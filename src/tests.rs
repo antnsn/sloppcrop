@@ -515,3 +515,37 @@ fn copies_again_after_changes() {
     let (_, (w, h)) = r.app.would_copy[4];
     assert!(w.abs_diff(800) <= 4 && h.abs_diff(500) <= 4);
 }
+
+#[test]
+fn closes_pictures_from_the_row() {
+    let mut r = Rig::new("editor");
+    let at = |n: f32| pos2(12.0 + n * 112.0 + 90.0, 760.0 - 8.0 - 66.0 + 14.0);
+    let click = |r: &mut Rig, at: Pos2| {
+        r.step(vec![Event::PointerMoved(at)]);
+        r.step(vec![]);
+        r.button(at, true);
+        r.button(at, false);
+        r.step(vec![]);
+        r.time += 1.0;
+    };
+    let back = |r: &mut Rig| r.key(Key::T, Modifiers::COMMAND | Modifiers::SHIFT);
+    let marks = r.anns().len();
+    assert!(marks > 0 && r.app.count() == 2);
+    // Another one than the one being edited: that one stays open.
+    click(&mut r, at(0.0));
+    assert_eq!((r.app.count(), r.anns().len()), (1, marks));
+    back(&mut r);
+    assert_eq!((r.app.count(), r.anns().len()), (2, 0), "back in its place and open");
+    // The one being edited: its neighbour takes over, and the marks survive.
+    click(&mut r, at(1.0) - vec2(50.0, -30.0));
+    assert_eq!((r.app.count(), r.anns().len()), (2, marks), "a click beside the cross only opens");
+    click(&mut r, at(1.0));
+    assert_eq!((r.app.count(), r.anns().len()), (1, 0));
+    // Down to none, which is the start screen.
+    click(&mut r, at(0.0));
+    assert_eq!(r.app.count(), 0);
+    back(&mut r);
+    assert_eq!(r.app.count(), 1);
+    back(&mut r);
+    assert_eq!(r.app.count(), 1, "only the last one is kept");
+}
