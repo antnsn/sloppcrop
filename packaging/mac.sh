@@ -1,5 +1,6 @@
 #!/bin/sh
 # Run on a Mac with Rust installed. Makes "dist/SloppCrop.app" and a disk image to install it from.
+# APP_ONLY=1 leaves out the disk image.
 # With both Rust targets installed (as on GitHub) it runs on Apple silicon and Intel alike.
 set -e
 cd "$(dirname "$0")/.."
@@ -30,7 +31,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>SloppCrop</string>
-<key>CFBundleIdentifier</key><string>local.sloppcrop</string>
+<key>CFBundleIdentifier</key><string>dev.antnsn.sloppcrop</string>
 <key>CFBundleExecutable</key><string>sloppcrop</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -40,13 +41,6 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P
-# Signed without an Apple developer account: it runs, but macOS warns the first time.
+# Good enough to run here. mac-image.sh puts the real signature on, if there is one.
 codesign --force --sign - "$APP"
-codesign --verify --strict "$APP"
-rm -rf dist/dmg
-mkdir dist/dmg
-cp -R "$APP" dist/dmg/
-ln -s /Applications dist/dmg/Applications
-hdiutil create -volname SloppCrop -srcfolder dist/dmg -ov -format UDZO "dist/SloppCrop-$VERSION-mac.dmg"
-rm -rf dist/dmg
-echo "Made dist/SloppCrop-$VERSION-mac.dmg"
+[ -n "$APP_ONLY" ] || sh packaging/mac-image.sh

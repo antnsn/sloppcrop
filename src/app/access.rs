@@ -54,7 +54,7 @@ impl App {
                 ui.label(step);
             }
             ui.add_space(10.0);
-            ui.label(RichText::new("Allowed it before? macOS forgets it when the app is updated, because the app isn't signed.").color(MUTED).size(12.5));
+            ui.label(RichText::new("Already switched it on? It only counts after a restart.").color(MUTED).size(12.5));
             ui.add_space(14.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 main = theme::accent_button(ui, if asked { "Restart" } else { "Allow" }).clicked();

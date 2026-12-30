@@ -52,9 +52,9 @@ pub fn may_capture() -> bool {
 
 /// Makes macOS ask, and puts us on its list.
 pub fn ask_to_capture() {
-    // The app isn't signed with a developer account, so a yes given to an older version doesn't count
-    // for this one, yet still looks switched on in the list and keeps macOS from asking. Only our own is cleared.
-    let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", "ScreenCapture", "local.sloppcrop"]).output();
+    // A yes given to a copy with another signature (one built at home, say) doesn't count for this one,
+    // yet still looks switched on in the list and keeps macOS from asking. Only our own is cleared.
+    let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", "ScreenCapture", "dev.antnsn.sloppcrop"]).output();
     unsafe { CGRequestScreenCaptureAccess() };
 }
 
